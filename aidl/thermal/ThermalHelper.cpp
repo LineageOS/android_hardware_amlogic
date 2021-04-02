@@ -281,7 +281,11 @@ bool ThermalHelper::initializeCoolingDevices(const std::map<std::string, std::st
             LOG(ERROR) << "Could not add " << cooling_device_name << " to cooling device map";
         }
     }
-    return cooling_device_info_map_.size() == cooling_devices_.getNumThermalFiles();
+
+    if (cooling_device_info_map_.size() != cooling_devices_.getNumThermalFiles()) {
+        LOG(ERROR) << "Some cooling device can not be initialized";
+    }
+    return true;
 }
 
 bool ThermalHelper::initializeTrip(const std::map<std::string, std::string>& path_map) {
