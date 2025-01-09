@@ -373,7 +373,6 @@ bool ThermalHelper::fillTemperatureThresholds(bool filterType, TemperatureType t
         } else {
             LOG(ERROR) << __func__ << ": error reading temperature threshold for sensor: "
                        << name_info_pair.first;
-            return false;
         }
     }
     *thresholds = std::move(ret);
@@ -392,7 +391,6 @@ bool ThermalHelper::fillCurrentCoolingDevices(bool filterType, CoolingType type,
             ret.emplace_back(std::move(value));
         } else {
             LOG(ERROR) << __func__ << ": error reading cooling device: " << name_info_pair.first;
-            return false;
         }
     }
     *cooling_devices = std::move(ret);
