@@ -141,7 +141,7 @@ bool ThermalHelper::readCoolingDevice(std::string_view cooling_device, CoolingDe
 
     out->type = type;
     out->name = cooling_device.data();
-    out->value = std::stoi(data);
+    out->value = std::atoi(data.c_str());
 
     return true;
 }
@@ -165,7 +165,7 @@ bool ThermalHelper::readTemperature(
     const auto& sensor_info = sensor_info_map_.at(sensor_name.data());
     out->type = sensor_info.type;
     out->name = sensor_name.data();
-    out->value = std::stof(temp) * sensor_info.multiplier;
+    out->value = std::atof(temp.c_str()) * sensor_info.multiplier;
 
     std::pair<ThrottlingSeverity, ThrottlingSeverity> status =
             std::make_pair(ThrottlingSeverity::NONE, ThrottlingSeverity::NONE);
