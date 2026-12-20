@@ -26,7 +26,6 @@ namespace hardware {
 namespace usb {
 namespace gadget {
 
-
 UsbGadget::UsbGadget() {
     if (kGadgetName.empty()) {
         ALOGE("USB controller name not set");
