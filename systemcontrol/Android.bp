@@ -1,0 +1,15 @@
+//
+// SPDX-FileCopyrightText: The LineageOS Project
+// SPDX-License-Identifier: Apache-2.0
+//
+
+// Stub to link against the prebuilt libsystemcontrolservice, which is shipped
+// by the platform vendor trees and not visible from this namespace.
+cc_library_shared {
+    name: "libsystemcontrolservice_stub",
+    stem: "libsystemcontrolservice",
+    vendor: true,
+    installable: false,
+    srcs: ["SystemControlClient.cpp"],
+    export_include_dirs: ["include"],
+}
