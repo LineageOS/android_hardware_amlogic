@@ -57,6 +57,8 @@ struct HdmiCec : public BnHdmiCec {
     ::ndk::ScopedAIBinder_DeathRecipient mDeathRecipient;
 
     std::atomic<bool> mCecEnabled;
+    std::atomic<bool> mSystemCecControl = false;
+    bool mIsPlayback = false;
     std::atomic<bool> mThreadRun = true;
     std::thread mThread;
 };
