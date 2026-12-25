@@ -1,21 +1,20 @@
 //
 // SPDX-FileCopyrightText: 2021 The Android Open Source Project
+// SPDX-FileCopyrightText: The LineageOS Project
 // SPDX-License-Identifier: Apache-2.0
 //
 
 cc_binary {
-    name: "android.hardware.dumpstate-service.example",
+    name: "android.hardware.dumpstate-service.amlogic",
     relative_install_path: "hw",
-    init_rc: ["dumpstate-default.rc"],
-    vintf_fragments: ["dumpstate-default.xml"],
+    init_rc: ["android.hardware.dumpstate-service.amlogic.rc"],
+    vintf_fragments: ["android.hardware.dumpstate-service.amlogic.xml"],
     vendor: true,
     shared_libs: [
         "libbase",
         "libbinder_ndk",
-        "libcutils",
         "libdumpstateutil",
         "liblog",
-        "libutils",
         "android.hardware.dumpstate-V1-ndk",
     ],
     srcs: [
@@ -23,44 +22,6 @@ cc_binary {
         "Dumpstate.cpp",
     ],
     cflags: [
-        "-DLOG_TAG=\"android.hardware.dumpstate-service.example\"",
-    ],
-}
-
-prebuilt_etc {
-    name: "dumpstate-default.xml",
-    src: "dumpstate-default.xml",
-    sub_dir: "vintf",
-    installable: false,
-}
-
-prebuilt_etc {
-    name: "dumpstate-default.rc",
-    src: ":gen-dumpstate-default.rc-for-apex",
-    installable: false,
-}
-
-genrule {
-    name: "gen-dumpstate-default.rc-for-apex",
-    srcs: ["dumpstate-default.rc"],
-    out: ["dumpstate-default-apex.rc"],
-    cmd: "sed -E 's/\\/vendor\\/bin\\/hw/\\/apex\\/com.android.hardware.dumpstate\\/bin\\/hw/' $(in) > $(out)",
-}
-
-apex {
-    name: "com.android.hardware.dumpstate",
-    vendor: true,
-    manifest: "apex_manifest.json",
-    file_contexts: "apex_file_contexts",
-    key: "com.android.hardware.key",
-    certificate: ":com.android.hardware.certificate",
-    updatable: false,
-
-    binaries: [
-        "android.hardware.dumpstate-service.example",
-    ],
-    prebuilts: [
-        "dumpstate-default.rc",
-        "dumpstate-default.xml",
+        "-DLOG_TAG=\"android.hardware.dumpstate-service.amlogic\"",
     ],
 }
