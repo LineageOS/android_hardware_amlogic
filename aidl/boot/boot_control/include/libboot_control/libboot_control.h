@@ -14,41 +14,39 @@ namespace bootable {
 
 // Helper library to implement the IBootControl HAL using the misc partition.
 class BootControl {
- public:
-  using MergeStatus = ::android::hardware::boot::V1_1::MergeStatus;
-  bool Init();
-  unsigned int GetNumberSlots();
-  unsigned int GetCurrentSlot();
-  bool MarkBootSuccessful();
-  unsigned int GetActiveBootSlot();
-  bool SetActiveBootSlot(unsigned int slot);
-  bool SetSlotAsUnbootable(unsigned int slot);
-  bool SetSlotBootable(unsigned int slot);
-  bool IsSlotBootable(unsigned int slot);
-  const char* GetSuffix(unsigned int slot);
-  bool IsSlotMarkedSuccessful(unsigned int slot);
-  bool SetSnapshotMergeStatus(MergeStatus status);
-  MergeStatus GetSnapshotMergeStatus();
+  public:
+    using MergeStatus = ::android::hardware::boot::V1_1::MergeStatus;
+    bool Init();
+    unsigned int GetNumberSlots();
+    unsigned int GetCurrentSlot();
+    bool MarkBootSuccessful();
+    unsigned int GetActiveBootSlot();
+    bool SetActiveBootSlot(unsigned int slot);
+    bool SetSlotAsUnbootable(unsigned int slot);
+    bool SetSlotBootable(unsigned int slot);
+    bool IsSlotBootable(unsigned int slot);
+    const char* GetSuffix(unsigned int slot);
+    bool IsSlotMarkedSuccessful(unsigned int slot);
+    bool SetSnapshotMergeStatus(MergeStatus status);
+    MergeStatus GetSnapshotMergeStatus();
 
-  bool IsValidSlot(unsigned int slot);
+    bool IsValidSlot(unsigned int slot);
 
-  const std::string& misc_device() const {
-    return misc_device_;
-  }
+    const std::string& misc_device() const { return misc_device_; }
 
- private:
-  // Whether this object was initialized with data from the bootloader message
-  // that doesn't change until next reboot.
-  bool initialized_ = false;
+  private:
+    // Whether this object was initialized with data from the bootloader message
+    // that doesn't change until next reboot.
+    bool initialized_ = false;
 
-  // The path to the misc_device as reported in the fstab.
-  std::string misc_device_;
+    // The path to the misc_device as reported in the fstab.
+    std::string misc_device_;
 
-  // The number of slots present on the device.
-  unsigned int num_slots_ = 0;
+    // The number of slots present on the device.
+    unsigned int num_slots_ = 0;
 
-  // The slot where we are running from.
-  unsigned int current_slot_ = 0;
+    // The slot where we are running from.
+    unsigned int current_slot_ = 0;
 };
 
 // Helper functions to write the Virtual A/B merge status message. These are

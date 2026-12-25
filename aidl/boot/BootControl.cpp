@@ -64,7 +64,7 @@ static constexpr HIDLMergeStatus ToHIDLMergeStatus(MergeStatus status) {
     }
 }
 
-}
+}  // namespace
 
 ScopedAStatus BootControl::getSnapshotMergeStatus(MergeStatus* _aidl_return) {
     *_aidl_return = ToAIDLMergeStatus(impl_.GetSnapshotMergeStatus());
