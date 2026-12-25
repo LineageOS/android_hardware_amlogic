@@ -1,9 +1,10 @@
 /*
  * SPDX-FileCopyrightText: 2018 The Android Open Source Project
+ * SPDX-FileCopyrightText: The LineageOS Project
  * SPDX-License-Identifier: Apache-2.0
  */
-#ifndef THERMAL_UTILS_THERMAL_WATCHER_H_
-#define THERMAL_UTILS_THERMAL_WATCHER_H_
+
+#pragma once
 
 #include <chrono>
 #include <condition_variable>
@@ -21,20 +22,22 @@
 #include <utils/Looper.h>
 #include <utils/Thread.h>
 
+namespace aidl {
 namespace android {
 namespace hardware {
 namespace thermal {
-namespace V2_0 {
-namespace implementation {
+namespace impl {
+namespace amlogic {
 
-using android::base::boot_clock;
-using android::base::unique_fd;
+using ::android::base::boot_clock;
+using ::android::base::unique_fd;
 using WatcherCallback = std::function<bool(const std::set<std::string>& name)>;
 
 // A helper class for monitoring thermal files changes.
 class ThermalWatcher : public ::android::Thread {
   public:
-    ThermalWatcher(const WatcherCallback& cb) : Thread(false), cb_(cb), looper_(new Looper(true)) {}
+    ThermalWatcher(const WatcherCallback& cb)
+        : Thread(false), cb_(cb), looper_(new ::android::Looper(true)) {}
     ~ThermalWatcher() = default;
 
     // Disallow copy and assign.
@@ -64,7 +67,7 @@ class ThermalWatcher : public ::android::Thread {
 
     // Maps watcher filer descriptor to watched file path.
     std::unordered_map<int, std::string> watch_to_file_path_map_;
-    std::vector<android::base::unique_fd> fds_;
+    std::vector<unique_fd> fds_;
 
     // The callback function. Called whenever thermal uevent is seen.
     // The function passed in should expect a string in the form (type).
@@ -72,24 +75,23 @@ class ThermalWatcher : public ::android::Thread {
     // Callback will return thermal trigger status for next polling decision.
     const WatcherCallback cb_;
 
-    sp<Looper> looper_;
+    ::android::sp<::android::Looper> looper_;
 
     // For uevent socket registration.
-    android::base::unique_fd uevent_fd_;
+    unique_fd uevent_fd_;
     // Sensor list which monitor flag is enabled.
     std::set<std::string> monitored_sensors_;
     // Flag to point out if any sensor across the first threshold.
-    bool thermal_triggered_;
+    bool thermal_triggered_ = false;
     // Flag to point out if device can support uevent notify.
-    bool is_polling_;
+    bool is_polling_ = true;
     // Timestamp for last thermal update
     boot_clock::time_point last_update_time_;
 };
 
-}  // namespace implementation
-}  // namespace V2_0
+}  // namespace amlogic
+}  // namespace impl
 }  // namespace thermal
 }  // namespace hardware
 }  // namespace android
-
-#endif  // THERMAL_UTILS_THERMAL_WATCHER_H_
+}  // namespace aidl

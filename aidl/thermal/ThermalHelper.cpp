@@ -1,34 +1,32 @@
 /*
  * SPDX-FileCopyrightText: 2018 The Android Open Source Project
+ * SPDX-FileCopyrightText: The LineageOS Project
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include "ThermalHelper.h"
+
+#include <dirent.h>
+
+#include <algorithm>
+#include <cmath>
 #include <iterator>
-#include <set>
-#include <sstream>
-#include <thread>
-#include <vector>
+#include <memory>
 
 #include <android-base/file.h>
 #include <android-base/logging.h>
 #include <android-base/properties.h>
 #include <android-base/stringprintf.h>
 #include <android-base/strings.h>
-#include <hidl/HidlTransportSupport.h>
 
-#include "thermal-helper.h"
-
+namespace aidl {
 namespace android {
 namespace hardware {
 namespace thermal {
-namespace V2_0 {
-namespace implementation {
+namespace impl {
+namespace amlogic {
 
-constexpr std::string_view kCpuOnlineRoot("/sys/devices/system/cpu");
 constexpr std::string_view kThermalSensorsRoot("/sys/devices/virtual/thermal");
-constexpr std::string_view kCpuUsageFile("/proc/stat");
-constexpr std::string_view kCpuOnlineFileSuffix("online");
-constexpr std::string_view kCpuPresentFile("/sys/devices/system/cpu/present");
 constexpr std::string_view kSensorPrefix("thermal_zone");
 constexpr std::string_view kCoolingDevicePrefix("cooling_device");
 constexpr std::string_view kThermalNameFile("type");
@@ -42,84 +40,8 @@ constexpr std::string_view kConfigProperty("vendor.thermal.config");
 constexpr std::string_view kConfigDefaultFileName("thermal_info_config.json");
 
 namespace {
-using android::base::StringPrintf;
 
-/*
- * Pixel don't offline CPU, so std::thread::hardware_concurrency(); should work.
- * However /sys/devices/system/cpu/present is preferred.
- * The file is expected to contain single text line with two numbers %d-%d,
- * which is a range of available cpu numbers, e.g. 0-7 would mean there
- * are 8 cores number from 0 to 7.
- * For Android systems this approach is safer than using cpufeatures, see bug
- * b/36941727.
- */
-std::size_t getNumberOfCores() {
-    std::string file;
-    if (!android::base::ReadFileToString(kCpuPresentFile.data(), &file)) {
-        LOG(ERROR) << "Error reading Cpu present file: " << kCpuPresentFile;
-        return 0;
-    }
-    std::vector<std::string> pieces = android::base::Split(file, "-");
-    if (pieces.size() != 2) {
-        LOG(ERROR) << "Error parsing Cpu present file content: " << file;
-        return 0;
-    }
-    auto min_core = std::stoul(pieces[0]);
-    auto max_core = std::stoul(pieces[1]);
-    if (max_core < min_core) {
-        LOG(ERROR) << "Error parsing Cpu present min and max: " << min_core << " - " << max_core;
-        return 0;
-    }
-    return static_cast<std::size_t>(max_core - min_core + 1);
-}
-const std::size_t kMaxCpus = getNumberOfCores();
-
-void parseCpuUsagesFileAndAssignUsages(hidl_vec<CpuUsage>* cpu_usages) {
-    uint64_t cpu_num, user, nice, system, idle;
-    std::string cpu_name;
-    std::string data;
-    if (!android::base::ReadFileToString(kCpuUsageFile.data(), &data)) {
-        LOG(ERROR) << "Error reading Cpu usage file: " << kCpuUsageFile;
-        return;
-    }
-
-    std::istringstream stat_data(data);
-    std::string line;
-    while (std::getline(stat_data, line)) {
-        if (line.find("cpu") == 0 && isdigit(line[3])) {
-            // Split the string using spaces.
-            std::vector<std::string> words = android::base::Split(line, " ");
-            cpu_name = words[0];
-            cpu_num = std::stoi(cpu_name.substr(3));
-
-            if (cpu_num < kMaxCpus) {
-                user = std::stoi(words[1]);
-                nice = std::stoi(words[2]);
-                system = std::stoi(words[3]);
-                idle = std::stoi(words[4]);
-
-                // Check if the CPU is online by reading the online file.
-                std::string cpu_online_path =
-                        StringPrintf("%s/%s/%s", kCpuOnlineRoot.data(), cpu_name.c_str(),
-                                     kCpuOnlineFileSuffix.data());
-                std::string is_online;
-                if (!android::base::ReadFileToString(cpu_online_path, &is_online)) {
-                    LOG(ERROR) << "Could not open Cpu online file: " << cpu_online_path;
-                    return;
-                }
-                is_online = android::base::Trim(is_online);
-
-                (*cpu_usages)[cpu_num].name = cpu_name;
-                (*cpu_usages)[cpu_num].active = user + nice + system;
-                (*cpu_usages)[cpu_num].total = user + nice + system + idle;
-                (*cpu_usages)[cpu_num].isOnline = (is_online == "1") ? true : false;
-            } else {
-                LOG(ERROR) << "Unexpected cpu number: " << words[0];
-                return;
-            }
-        }
-    }
-}
+using ::android::base::StringPrintf;
 
 std::map<std::string, std::string> parseThermalPathMap(std::string_view prefix) {
     std::map<std::string, std::string> path_map;
@@ -135,24 +57,28 @@ std::map<std::string, std::string> parseThermalPathMap(std::string_view prefix) 
             continue;
         }
 
-        if (!android::base::StartsWith(dp->d_name, prefix.data())) {
+        if (!::android::base::StartsWith(dp->d_name, prefix.data())) {
             continue;
         }
 
-        std::string path = android::base::StringPrintf("%s/%s/%s", kThermalSensorsRoot.data(),
-                                                       dp->d_name, kThermalNameFile.data());
+        std::string path = StringPrintf("%s/%s/%s", kThermalSensorsRoot.data(), dp->d_name,
+                                        kThermalNameFile.data());
         std::string name;
-        if (!android::base::ReadFileToString(path, &name)) {
+        if (!::android::base::ReadFileToString(path, &name)) {
             PLOG(ERROR) << "Failed to read from " << path;
             continue;
         }
 
-        path_map.emplace(
-                android::base::Trim(name),
-                android::base::StringPrintf("%s/%s", kThermalSensorsRoot.data(), dp->d_name));
+        path_map.emplace(::android::base::Trim(name),
+                         StringPrintf("%s/%s", kThermalSensorsRoot.data(), dp->d_name));
     }
 
     return path_map;
+}
+
+std::string getConfigPath() {
+    return "/vendor/etc/" +
+           ::android::base::GetProperty(kConfigProperty.data(), kConfigDefaultFileName.data());
 }
 
 }  // namespace
@@ -166,12 +92,8 @@ ThermalHelper::ThermalHelper(const NotificationCallback& cb)
     : thermal_watcher_(new ThermalWatcher(
               std::bind(&ThermalHelper::thermalWatcherCallbackFunc, this, std::placeholders::_1))),
       cb_(cb),
-      cooling_device_info_map_(ParseCoolingDevice(
-              "/vendor/etc/" +
-              android::base::GetProperty(kConfigProperty.data(), kConfigDefaultFileName.data()))),
-      sensor_info_map_(ParseSensorInfo(
-              "/vendor/etc/" +
-              android::base::GetProperty(kConfigProperty.data(), kConfigDefaultFileName.data()))) {
+      cooling_device_info_map_(ParseCoolingDevice(getConfigPath())),
+      sensor_info_map_(ParseSensorInfo(getConfigPath())) {
     for (auto const& name_status_pair : sensor_info_map_) {
         sensor_status_map_[name_status_pair.first] = {
                 .severity = ThrottlingSeverity::NONE,
@@ -191,12 +113,7 @@ ThermalHelper::ThermalHelper(const NotificationCallback& cb)
     std::transform(cooling_device_info_map_.cbegin(), cooling_device_info_map_.cend(),
                    std::inserter(cdev_paths, cdev_paths.begin()),
                    [this](std::pair<std::string, const CoolingType> const& cdev) {
-                       std::string path =
-                               cooling_devices_.getThermalFilePath(std::string_view(cdev.first));
-                       if (!path.empty())
-                           return path;
-                       else
-                           return std::string();
+                       return cooling_devices_.getThermalFilePath(std::string_view(cdev.first));
                    });
     std::set<std::string> monitored_sensors;
     std::transform(sensor_info_map_.cbegin(), sensor_info_map_.cend(),
@@ -217,8 +134,7 @@ ThermalHelper::ThermalHelper(const NotificationCallback& cb)
     }
 }
 
-bool ThermalHelper::readCoolingDevice(std::string_view cooling_device,
-                                      CoolingDevice_2_0* out) const {
+bool ThermalHelper::readCoolingDevice(std::string_view cooling_device, CoolingDevice* out) const {
     // Read the file.  If the file can't be read temp will be empty string.
     std::string data;
 
@@ -236,40 +152,9 @@ bool ThermalHelper::readCoolingDevice(std::string_view cooling_device,
     return true;
 }
 
-bool ThermalHelper::readTemperature(std::string_view sensor_name, Temperature_1_0* out) const {
-    // Read the file.  If the file can't be read temp will be empty string.
-    std::string temp;
-
-    if (!thermal_sensors_.readThermalFile(sensor_name, &temp)) {
-        LOG(ERROR) << "readTemperature: sensor not found: " << sensor_name;
-        return false;
-    }
-
-    if (temp.empty()) {
-        LOG(ERROR) << "readTemperature: failed to read sensor: " << sensor_name;
-        return false;
-    }
-
-    const SensorInfo& sensor_info = sensor_info_map_.at(sensor_name.data());
-    TemperatureType_1_0 type =
-            (static_cast<int>(sensor_info.type) > static_cast<int>(TemperatureType_1_0::SKIN))
-                    ? TemperatureType_1_0::UNKNOWN
-                    : static_cast<TemperatureType_1_0>(sensor_info.type);
-    out->type = type;
-    out->name = sensor_name.data();
-    out->currentValue = std::stof(temp) * sensor_info.multiplier;
-    out->throttlingThreshold =
-            sensor_info.hot_thresholds[static_cast<size_t>(ThrottlingSeverity::SEVERE)];
-    out->shutdownThreshold =
-            sensor_info.hot_thresholds[static_cast<size_t>(ThrottlingSeverity::SHUTDOWN)];
-    out->vrThrottlingThreshold = sensor_info.vr_threshold;
-
-    return true;
-}
-
 bool ThermalHelper::readTemperature(
-        std::string_view sensor_name, Temperature_2_0* out,
-        std::pair<ThrottlingSeverity, ThrottlingSeverity>* throtting_status) const {
+        std::string_view sensor_name, Temperature* out,
+        std::pair<ThrottlingSeverity, ThrottlingSeverity>* throttling_status) const {
     // Read the file.  If the file can't be read temp will be empty string.
     std::string temp;
 
@@ -303,8 +188,8 @@ bool ThermalHelper::readTemperature(
                                            sensor_info.hot_hysteresis, sensor_info.cold_hysteresis,
                                            prev_hot_severity, prev_cold_severity, out->value);
     }
-    if (throtting_status) {
-        *throtting_status = status;
+    if (throttling_status) {
+        *throttling_status = status;
     }
 
     out->throttlingStatus = static_cast<size_t>(status.first) > static_cast<size_t>(status.second)
@@ -316,10 +201,6 @@ bool ThermalHelper::readTemperature(
 
 bool ThermalHelper::readTemperatureThreshold(std::string_view sensor_name,
                                              TemperatureThreshold* out) const {
-    // Read the file.  If the file can't be read temp will be empty string.
-    std::string temp;
-    std::string path;
-
     if (!sensor_info_map_.count(sensor_name.data())) {
         LOG(ERROR) << __func__ << ": sensor not found: " << sensor_name;
         return false;
@@ -329,9 +210,10 @@ bool ThermalHelper::readTemperatureThreshold(std::string_view sensor_name,
 
     out->type = sensor_info.type;
     out->name = sensor_name.data();
-    out->hotThrottlingThresholds = sensor_info.hot_thresholds;
-    out->coldThrottlingThresholds = sensor_info.cold_thresholds;
-    out->vrThrottlingThreshold = sensor_info.vr_threshold;
+    out->hotThrottlingThresholds = std::vector<float>(sensor_info.hot_thresholds.begin(),
+                                                      sensor_info.hot_thresholds.end());
+    out->coldThrottlingThresholds = std::vector<float>(sensor_info.cold_thresholds.begin(),
+                                                       sensor_info.cold_thresholds.end());
     return true;
 }
 
@@ -345,8 +227,8 @@ std::pair<ThrottlingSeverity, ThrottlingSeverity> ThermalHelper::getSeverityFrom
     ThrottlingSeverity ret_cold = ThrottlingSeverity::NONE;
     ThrottlingSeverity ret_cold_hysteresis = ThrottlingSeverity::NONE;
 
-    // Here we want to control the iteration from high to low, and hidl_enum_range doesn't support
-    // a reverse iterator yet.
+    // Here we want to control the iteration from high to low, and ndk::enum_range doesn't
+    // support a reverse iterator yet.
     for (size_t i = static_cast<size_t>(ThrottlingSeverity::SHUTDOWN);
          i > static_cast<size_t>(ThrottlingSeverity::NONE); --i) {
         if (!std::isnan(hot_thresholds[i]) && hot_thresholds[i] <= value &&
@@ -383,16 +265,13 @@ bool ThermalHelper::initializeSensorMap(const std::map<std::string, std::string>
             LOG(ERROR) << "Could not find " << sensor_name << " in sysfs";
             continue;
         }
-        std::string path = android::base::StringPrintf(
-                "%s/%s", path_map.at(sensor_name.data()).c_str(), kSensorTempSuffix.data());
+        std::string path = StringPrintf("%s/%s", path_map.at(sensor_name.data()).c_str(),
+                                        kSensorTempSuffix.data());
         if (!thermal_sensors_.addThermalFile(sensor_name, path)) {
-            LOG(ERROR) << "Could not add " << sensor_name << "to sensors map";
+            LOG(ERROR) << "Could not add " << sensor_name << " to sensors map";
         }
     }
-    if (sensor_info_map_.size() == thermal_sensors_.getNumThermalFiles()) {
-        return true;
-    }
-    return false;
+    return sensor_info_map_.size() == thermal_sensors_.getNumThermalFiles();
 }
 
 bool ThermalHelper::initializeCoolingDevices(const std::map<std::string, std::string>& path_map) {
@@ -402,97 +281,72 @@ bool ThermalHelper::initializeCoolingDevices(const std::map<std::string, std::st
             LOG(ERROR) << "Could not find " << cooling_device_name << " in sysfs";
             continue;
         }
-        std::string path = android::base::StringPrintf(
-                "%s/%s", path_map.at(cooling_device_name.data()).c_str(),
-                kCoolingDeviceCurStateSuffix.data());
+        std::string path = StringPrintf("%s/%s", path_map.at(cooling_device_name.data()).c_str(),
+                                        kCoolingDeviceCurStateSuffix.data());
         if (!cooling_devices_.addThermalFile(cooling_device_name, path)) {
-            LOG(ERROR) << "Could not add " << cooling_device_name << "to cooling device map";
-            continue;
+            LOG(ERROR) << "Could not add " << cooling_device_name << " to cooling device map";
         }
     }
-
-    if (cooling_device_info_map_.size() == cooling_devices_.getNumThermalFiles()) {
-        return true;
-    }
-    return false;
+    return cooling_device_info_map_.size() == cooling_devices_.getNumThermalFiles();
 }
 
 bool ThermalHelper::initializeTrip(const std::map<std::string, std::string>& path_map) {
     for (const auto& sensor_info : sensor_info_map_) {
-        if (sensor_info.second.is_monitor) {
-            std::string_view sensor_name = sensor_info.first;
-            std::string_view tz_path = path_map.at(sensor_name.data());
-            std::string tz_policy;
-            std::string path = android::base::StringPrintf("%s/%s", (tz_path.data()),
-                                                           kSensorPolicyFile.data());
-            if (!android::base::ReadFileToString(path, &tz_policy)) {
-                LOG(ERROR) << sensor_name << " could not open tz policy file:" << path;
-                return false;
-            }
-            // Check if thermal zone support uevent notify
-            tz_policy = android::base::Trim(tz_policy);
-            if (tz_policy != kUserSpaceSuffix) {
-                LOG(ERROR) << sensor_name << " does not support uevent notify";
-                return false;
-            }
+        if (!sensor_info.second.is_monitor) {
+            continue;
+        }
+        std::string_view sensor_name = sensor_info.first;
+        std::string_view tz_path = path_map.at(sensor_name.data());
+        std::string tz_policy;
+        std::string path = StringPrintf("%s/%s", tz_path.data(), kSensorPolicyFile.data());
+        if (!::android::base::ReadFileToString(path, &tz_policy)) {
+            LOG(ERROR) << sensor_name << " could not open tz policy file:" << path;
+            return false;
+        }
+        // Check if thermal zone support uevent notify
+        tz_policy = ::android::base::Trim(tz_policy);
+        if (tz_policy != kUserSpaceSuffix) {
+            LOG(ERROR) << sensor_name << " does not support uevent notify";
+            return false;
+        }
 
-            // Update thermal zone trip point
-            for (size_t i = 0; i < kThrottlingSeverityCount; ++i) {
-                if (!std::isnan(sensor_info.second.hot_thresholds[i]) &&
-                    !std::isnan(sensor_info.second.hot_hysteresis[i])) {
-                    // Update trip_point_0_temp threshold
-                    std::string threshold = std::to_string(static_cast<int>(
-                            sensor_info.second.hot_thresholds[i] / sensor_info.second.multiplier));
-                    path = android::base::StringPrintf("%s/%s", (tz_path.data()),
-                                                       kSensorTripPointTempZeroFile.data());
-                    if (!android::base::WriteStringToFile(threshold, path)) {
-                        LOG(ERROR) << "fail to update " << sensor_name
-                                   << " trip point: " << threshold << path;
-                        return false;
-                    }
-                    // Update trip_point_0_hyst threshold
-                    threshold = std::to_string(static_cast<int>(
-                            sensor_info.second.hot_hysteresis[i] / sensor_info.second.multiplier));
-                    path = android::base::StringPrintf("%s/%s", (tz_path.data()),
-                                                       kSensorTripPointHystZeroFile.data());
-                    if (!android::base::WriteStringToFile(threshold, path)) {
-                        LOG(ERROR) << "fail to update " << sensor_name << "trip hyst" << threshold
-                                   << path;
-                        return false;
-                    }
-                    break;
-                } else if (i == kThrottlingSeverityCount - 1) {
-                    LOG(ERROR) << sensor_name << ":all thresholds are NAN";
+        // Update thermal zone trip point
+        for (size_t i = 0; i < kThrottlingSeverityCount; ++i) {
+            if (!std::isnan(sensor_info.second.hot_thresholds[i]) &&
+                !std::isnan(sensor_info.second.hot_hysteresis[i])) {
+                // Update trip_point_0_temp threshold
+                std::string threshold = std::to_string(static_cast<int>(
+                        sensor_info.second.hot_thresholds[i] / sensor_info.second.multiplier));
+                path = StringPrintf("%s/%s", tz_path.data(), kSensorTripPointTempZeroFile.data());
+                if (!::android::base::WriteStringToFile(threshold, path)) {
+                    LOG(ERROR) << "fail to update " << sensor_name << " trip point: " << threshold
+                               << path;
                     return false;
                 }
+                // Update trip_point_0_hyst threshold
+                threshold = std::to_string(static_cast<int>(sensor_info.second.hot_hysteresis[i] /
+                                                            sensor_info.second.multiplier));
+                path = StringPrintf("%s/%s", tz_path.data(), kSensorTripPointHystZeroFile.data());
+                if (!::android::base::WriteStringToFile(threshold, path)) {
+                    LOG(ERROR) << "fail to update " << sensor_name << " trip hyst" << threshold
+                               << path;
+                    return false;
+                }
+                break;
+            } else if (i == kThrottlingSeverityCount - 1) {
+                LOG(ERROR) << sensor_name << ":all thresholds are NAN";
+                return false;
             }
         }
     }
     return true;
 }
-bool ThermalHelper::fillTemperatures(hidl_vec<Temperature_1_0>* temperatures) const {
-    temperatures->resize(sensor_info_map_.size());
-    int current_index = 0;
-    for (const auto& name_info_pair : sensor_info_map_) {
-        Temperature_1_0 temp;
 
-        if (readTemperature(name_info_pair.first, &temp)) {
-            (*temperatures)[current_index] = temp;
-        } else {
-            LOG(ERROR) << __func__
-                       << ": error reading temperature for sensor: " << name_info_pair.first;
-            return false;
-        }
-        ++current_index;
-    }
-    return current_index > 0;
-}
-
-bool ThermalHelper::fillCurrentTemperatures(bool filterType, TemperatureType_2_0 type,
-                                            hidl_vec<Temperature_2_0>* temperatures) const {
-    std::vector<Temperature_2_0> ret;
+bool ThermalHelper::fillCurrentTemperatures(bool filterType, TemperatureType type,
+                                            std::vector<Temperature>* temperatures) const {
+    std::vector<Temperature> ret;
     for (const auto& name_info_pair : sensor_info_map_) {
-        Temperature_2_0 temp;
+        Temperature temp;
         if (filterType && name_info_pair.second.type != type) {
             continue;
         }
@@ -504,12 +358,12 @@ bool ThermalHelper::fillCurrentTemperatures(bool filterType, TemperatureType_2_0
             return false;
         }
     }
-    *temperatures = ret;
-    return ret.size() > 0;
+    *temperatures = std::move(ret);
+    return true;
 }
 
-bool ThermalHelper::fillTemperatureThresholds(bool filterType, TemperatureType_2_0 type,
-                                              hidl_vec<TemperatureThreshold>* thresholds) const {
+bool ThermalHelper::fillTemperatureThresholds(bool filterType, TemperatureType type,
+                                              std::vector<TemperatureThreshold>* thresholds) const {
     std::vector<TemperatureThreshold> ret;
     for (const auto& name_info_pair : sensor_info_map_) {
         TemperatureThreshold temp;
@@ -524,15 +378,15 @@ bool ThermalHelper::fillTemperatureThresholds(bool filterType, TemperatureType_2
             return false;
         }
     }
-    *thresholds = ret;
-    return ret.size() > 0;
+    *thresholds = std::move(ret);
+    return true;
 }
 
 bool ThermalHelper::fillCurrentCoolingDevices(bool filterType, CoolingType type,
-                                              hidl_vec<CoolingDevice_2_0>* cooling_devices) const {
-    std::vector<CoolingDevice_2_0> ret;
+                                              std::vector<CoolingDevice>* cooling_devices) const {
+    std::vector<CoolingDevice> ret;
     for (const auto& name_info_pair : cooling_device_info_map_) {
-        CoolingDevice_2_0 value;
+        CoolingDevice value;
         if (filterType && name_info_pair.second != type) {
             continue;
         }
@@ -543,27 +397,20 @@ bool ThermalHelper::fillCurrentCoolingDevices(bool filterType, CoolingType type,
             return false;
         }
     }
-    *cooling_devices = ret;
-    return ret.size() > 0;
-}
-
-bool ThermalHelper::fillCpuUsages(hidl_vec<CpuUsage>* cpu_usages) const {
-    cpu_usages->resize(kMaxCpus);
-    parseCpuUsagesFileAndAssignUsages(cpu_usages);
+    *cooling_devices = std::move(ret);
     return true;
 }
 
 // This is called in the different thread context and will update sensor_status
 // uevent_sensors is the set of sensors which trigger uevent from thermal core driver.
 bool ThermalHelper::thermalWatcherCallbackFunc(const std::set<std::string>& uevent_sensors) {
-    std::vector<Temperature_2_0> temps;
+    std::vector<Temperature> temps;
     bool thermal_triggered = false;
     for (auto& name_status_pair : sensor_status_map_) {
-        Temperature_2_0 temp;
-        TemperatureThreshold threshold;
+        Temperature temp;
         SensorStatus& sensor_status = name_status_pair.second;
         const SensorInfo& sensor_info = sensor_info_map_.at(name_status_pair.first);
-        // Only send notification on whitelisted sensors
+        // Only send notification on monitored sensors
         if (!sensor_info.is_monitor) {
             continue;
         }
@@ -576,27 +423,18 @@ bool ThermalHelper::thermalWatcherCallbackFunc(const std::set<std::string>& ueve
             continue;
         }
 
-        std::pair<ThrottlingSeverity, ThrottlingSeverity> throtting_status;
-        if (!readTemperature(name_status_pair.first, &temp, &throtting_status)) {
+        std::pair<ThrottlingSeverity, ThrottlingSeverity> throttling_status;
+        if (!readTemperature(name_status_pair.first, &temp, &throttling_status)) {
             LOG(ERROR) << __func__
                        << ": error reading temperature for sensor: " << name_status_pair.first;
-            continue;
-        }
-        if (!readTemperatureThreshold(name_status_pair.first, &threshold)) {
-            LOG(ERROR) << __func__ << ": error reading temperature threshold for sensor: "
-                       << name_status_pair.first;
             continue;
         }
 
         {
             // writer lock
             std::unique_lock<std::shared_mutex> _lock(sensor_status_map_mutex_);
-            if (throtting_status.first != sensor_status.prev_hot_severity) {
-                sensor_status.prev_hot_severity = throtting_status.first;
-            }
-            if (throtting_status.second != sensor_status.prev_cold_severity) {
-                sensor_status.prev_cold_severity = throtting_status.second;
-            }
+            sensor_status.prev_hot_severity = throttling_status.first;
+            sensor_status.prev_cold_severity = throttling_status.second;
             if (temp.throttlingStatus != sensor_status.severity) {
                 temps.push_back(temp);
                 sensor_status.severity = temp.throttlingStatus;
@@ -613,8 +451,9 @@ bool ThermalHelper::thermalWatcherCallbackFunc(const std::set<std::string>& ueve
     return thermal_triggered;
 }
 
-}  // namespace implementation
-}  // namespace V2_0
+}  // namespace amlogic
+}  // namespace impl
 }  // namespace thermal
 }  // namespace hardware
 }  // namespace android
+}  // namespace aidl

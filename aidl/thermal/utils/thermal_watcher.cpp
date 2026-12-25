@@ -1,9 +1,12 @@
 /*
  * SPDX-FileCopyrightText: 2018 The Android Open Source Project
+ * SPDX-FileCopyrightText: The LineageOS Project
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #include <cutils/uevent.h>
 #include <dirent.h>
+#include <fcntl.h>
 #include <sys/inotify.h>
 #include <sys/resource.h>
 #include <sys/types.h>
@@ -16,11 +19,12 @@
 
 #include "thermal_watcher.h"
 
+namespace aidl {
 namespace android {
 namespace hardware {
 namespace thermal {
-namespace V2_0 {
-namespace implementation {
+namespace impl {
+namespace amlogic {
 
 using std::chrono_literals::operator""ms;
 
@@ -30,13 +34,13 @@ void ThermalWatcher::registerFilesToWatch(const std::set<std::string>& sensors_t
     int flags = O_RDONLY | O_CLOEXEC | O_BINARY;
 
     for (const auto& path : cdev_to_watch) {
-        android::base::unique_fd fd(TEMP_FAILURE_RETRY(open(path.c_str(), flags)));
+        ::android::base::unique_fd fd(TEMP_FAILURE_RETRY(open(path.c_str(), flags)));
         if (fd == -1) {
             PLOG(ERROR) << "failed to watch: " << path;
             continue;
         }
         watch_to_file_path_map_.emplace(fd.get(), path);
-        looper_->addFd(fd.get(), 0, Looper::EVENT_INPUT, nullptr, nullptr);
+        looper_->addFd(fd.get(), 0, ::android::Looper::EVENT_INPUT, nullptr, nullptr);
         fds_.emplace_back(std::move(fd));
     }
     monitored_sensors_.insert(sensors_to_watch.begin(), sensors_to_watch.end());
@@ -51,9 +55,14 @@ void ThermalWatcher::registerFilesToWatch(const std::set<std::string>& sensors_t
         return;
     }
 
-    fcntl(uevent_fd_, F_SETFL, O_NONBLOCK);
+    if (fcntl(uevent_fd_.get(), F_SETFL, O_NONBLOCK) == -1) {
+        PLOG(ERROR) << "fcntl failed";
+        uevent_fd_.reset();
+        is_polling_ = true;
+        return;
+    }
 
-    looper_->addFd(uevent_fd_.get(), 0, Looper::EVENT_INPUT, nullptr, nullptr);
+    looper_->addFd(uevent_fd_.get(), 0, ::android::Looper::EVENT_INPUT, nullptr, nullptr);
     is_polling_ = false;
     thermal_triggered_ = true;
     last_update_time_ = boot_clock::now();
@@ -61,8 +70,8 @@ void ThermalWatcher::registerFilesToWatch(const std::set<std::string>& sensors_t
 
 bool ThermalWatcher::startWatchingDeviceFiles() {
     if (cb_) {
-        auto ret = this->run("FileWatcherThread", PRIORITY_HIGHEST);
-        if (ret != NO_ERROR) {
+        auto ret = this->run("FileWatcherThread", ::android::PRIORITY_HIGHEST);
+        if (ret != ::android::NO_ERROR) {
             LOG(ERROR) << "ThermalWatcherThread start fail";
             return false;
         } else {
@@ -156,8 +165,9 @@ bool ThermalWatcher::threadLoop() {
     return true;
 }
 
-}  // namespace implementation
-}  // namespace V2_0
+}  // namespace amlogic
+}  // namespace impl
 }  // namespace thermal
 }  // namespace hardware
 }  // namespace android
+}  // namespace aidl

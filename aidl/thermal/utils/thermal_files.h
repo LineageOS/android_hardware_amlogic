@@ -1,19 +1,20 @@
 /*
  * SPDX-FileCopyrightText: 2018 The Android Open Source Project
+ * SPDX-FileCopyrightText: The LineageOS Project
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#ifndef THERMAL_UTILS_THERMAL_FILES_H_
-#define THERMAL_UTILS_THERMAL_FILES_H_
+#pragma once
 
 #include <string>
 #include <unordered_map>
 
+namespace aidl {
 namespace android {
 namespace hardware {
 namespace thermal {
-namespace V2_0 {
-namespace implementation {
+namespace impl {
+namespace amlogic {
 
 class ThermalFiles {
   public:
@@ -35,10 +36,9 @@ class ThermalFiles {
     std::unordered_map<std::string, std::string> thermal_name_to_path_map_;
 };
 
-}  // namespace implementation
-}  // namespace V2_0
+}  // namespace amlogic
+}  // namespace impl
 }  // namespace thermal
 }  // namespace hardware
 }  // namespace android
-
-#endif  // THERMAL_UTILS_THERMAL_FILES_H_
+}  // namespace aidl

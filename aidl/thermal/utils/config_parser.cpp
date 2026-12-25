@@ -1,11 +1,14 @@
 /*
  * SPDX-FileCopyrightText: 2018 The Android Open Source Project
+ * SPDX-FileCopyrightText: The LineageOS Project
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #include <android-base/file.h>
 #include <android-base/logging.h>
 #include <android-base/strings.h>
 #include <cmath>
+#include <limits>
 #include <set>
 
 #include <json/reader.h>
@@ -13,22 +16,19 @@
 
 #include "config_parser.h"
 
+namespace aidl {
 namespace android {
 namespace hardware {
 namespace thermal {
-namespace V2_0 {
-namespace implementation {
-
-using ::android::hardware::hidl_enum_range;
-using ::android::hardware::thermal::V2_0::toString;
-using TemperatureType_2_0 = ::android::hardware::thermal::V2_0::TemperatureType;
+namespace impl {
+namespace amlogic {
 
 namespace {
 
 template <typename T>
 // Return false when failed parsing
 bool getTypeFromString(std::string_view str, T* out) {
-    auto types = hidl_enum_range<T>();
+    auto types = ::ndk::enum_range<T>();
     for (const auto& type : types) {
         if (toString(type) == str) {
             *out = type;
@@ -51,7 +51,7 @@ float getFloatFromValue(const Json::Value& value) {
 std::map<std::string, SensorInfo> ParseSensorInfo(std::string_view config_path) {
     std::string json_doc;
     std::map<std::string, SensorInfo> sensors_parsed;
-    if (!android::base::ReadFileToString(config_path.data(), &json_doc)) {
+    if (!::android::base::ReadFileToString(config_path.data(), &json_doc)) {
         LOG(ERROR) << "Failed to read JSON config from " << config_path;
         return sensors_parsed;
     }
@@ -87,7 +87,7 @@ std::map<std::string, SensorInfo> ParseSensorInfo(std::string_view config_path) 
 
         std::string sensor_type_str = sensors[i]["Type"].asString();
         LOG(INFO) << "Sensor[" << name << "]'s Type: " << sensor_type_str;
-        TemperatureType_2_0 sensor_type;
+        TemperatureType sensor_type;
 
         if (!getTypeFromString(sensor_type_str, &sensor_type)) {
             LOG(ERROR) << "Invalid "
@@ -96,13 +96,13 @@ std::map<std::string, SensorInfo> ParseSensorInfo(std::string_view config_path) 
             return sensors_parsed;
         }
 
-        std::array<float, kThrottlingSeverityCount> hot_thresholds;
+        ThrottlingArray hot_thresholds;
         hot_thresholds.fill(NAN);
-        std::array<float, kThrottlingSeverityCount> cold_thresholds;
+        ThrottlingArray cold_thresholds;
         cold_thresholds.fill(NAN);
-        std::array<float, kThrottlingSeverityCount> hot_hysteresis;
+        ThrottlingArray hot_hysteresis;
         hot_hysteresis.fill(0.0);
-        std::array<float, kThrottlingSeverityCount> cold_hysteresis;
+        ThrottlingArray cold_hysteresis;
         cold_hysteresis.fill(0.0);
 
         Json::Value values = sensors[i]["HotThreshold"];
@@ -225,7 +225,7 @@ std::map<std::string, SensorInfo> ParseSensorInfo(std::string_view config_path) 
 std::map<std::string, CoolingType> ParseCoolingDevice(std::string_view config_path) {
     std::string json_doc;
     std::map<std::string, CoolingType> cooling_devices_parsed;
-    if (!android::base::ReadFileToString(config_path.data(), &json_doc)) {
+    if (!::android::base::ReadFileToString(config_path.data(), &json_doc)) {
         LOG(ERROR) << "Failed to read JSON config from " << config_path;
         return cooling_devices_parsed;
     }
@@ -279,8 +279,9 @@ std::map<std::string, CoolingType> ParseCoolingDevice(std::string_view config_pa
     return cooling_devices_parsed;
 }
 
-}  // namespace implementation
-}  // namespace V2_0
+}  // namespace amlogic
+}  // namespace impl
 }  // namespace thermal
 }  // namespace hardware
 }  // namespace android
+}  // namespace aidl
