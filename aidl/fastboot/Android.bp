@@ -1,12 +1,13 @@
 //
 // SPDX-FileCopyrightText: 2022 The Android Open Source Project
+// SPDX-FileCopyrightText: The LineageOS Project
 // SPDX-License-Identifier: Apache-2.0
 //
 
 cc_binary {
-    name: "android.hardware.fastboot-service.example_recovery",
-    init_rc: ["android.hardware.fastboot-service.example_recovery.rc"],
-    vintf_fragments: ["android.hardware.fastboot-service.example.xml"],
+    name: "android.hardware.fastboot-service.amlogic_recovery",
+    init_rc: ["android.hardware.fastboot-service.amlogic_recovery.rc"],
+    vintf_fragments: ["android.hardware.fastboot-service.amlogic.xml"],
     recovery: true,
     srcs: [
         "Fastboot.cpp",
@@ -16,9 +17,14 @@ cc_binary {
     shared_libs: [
         "libbase",
         "libbinder_ndk",
+        "libext4_utils",
+        "libfs_mgr",
         "liblog",
         "libutils",
         "libcutils",
         "android.hardware.fastboot-V1-ndk",
+    ],
+    static_libs: [
+        "libfstab",
     ],
 }
