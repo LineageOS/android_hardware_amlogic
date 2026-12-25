@@ -9,6 +9,7 @@
 #include "HdmiConnection.h"
 
 #include <android-base/logging.h>
+#include <android-base/properties.h>
 #include <cutils/uevent.h>
 #include <fcntl.h>
 #include <sys/ioctl.h>
@@ -46,6 +47,9 @@ struct hdmi_port_info {
 
 // The driver reports HDMI plug changes as a uevent with this variable.
 constexpr char kHotplugUevent[] = "hdmi_conn=";
+
+// Set by the CEC HAL, false while the system is asleep.
+constexpr char kCecPowerStateProp[] = "persist.vendor.sys.cec.power_state";
 
 }  // namespace
 
@@ -143,6 +147,15 @@ ScopedAStatus HdmiConnection::getHpdSignal(int32_t portId, HpdSignal* _aidl_retu
     return ScopedAStatus::ok();
 }
 
+bool HdmiConnection::isOutputPort(int32_t portId) {
+    for (const auto& port : mPortInfos) {
+        if (port.portId == portId) {
+            return port.type == HdmiPortType::OUTPUT;
+        }
+    }
+    return false;
+}
+
 void HdmiConnection::handleHotplugEvent() {
     std::lock_guard<std::mutex> lock(mLock);
     for (auto& [portId, connected] : mPortConnectionStatus) {
@@ -150,9 +163,20 @@ void HdmiConnection::handleHotplugEvent() {
         if (now == connected) {
             continue;
         }
-        LOG(INFO) << "Hotplug event port " << portId << " connected " << now;
         connected = now;
-        if (mCallback != nullptr) {
+
+        bool awake = android::base::GetBoolProperty(kCecPowerStateProp, true);
+        if (isOutputPort(portId)) {
+            // Some TVs toggle HPD when they enter standby. Hide that from the framework while
+            // the playback device is asleep, unless it was unplugged while awake.
+            if (!now) {
+                mHotplugOutAwake = awake;
+            } else if (!awake && mHotplugOutAwake) {
+                awake = true;
+            }
+        }
+        LOG(INFO) << "Hotplug event port " << portId << " connected " << now << " awake " << awake;
+        if (awake && mCallback != nullptr) {
             mCallback->onHotplugEvent(now, portId);
         }
     }
