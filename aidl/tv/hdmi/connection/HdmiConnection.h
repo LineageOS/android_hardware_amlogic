@@ -44,6 +44,7 @@ struct HdmiConnection : public BnHdmiConnection {
     std::vector<HdmiPortInfo> readPortInfo();
     bool readConnectStatus(int32_t portId);
     void handleHotplugEvent();
+    bool isOutputPort(int32_t portId);
     static void serviceDied(void* cookie);
 
     android::base::unique_fd mFd;
@@ -55,6 +56,7 @@ struct HdmiConnection : public BnHdmiConnection {
     ::ndk::ScopedAIBinder_DeathRecipient mDeathRecipient;
     std::vector<HdmiPortInfo> mPortInfos;
     std::map<int32_t, bool> mPortConnectionStatus;
+    bool mHotplugOutAwake = false;
     std::map<int32_t, HpdSignal> mHpdSignal;
 };
 
