@@ -59,8 +59,11 @@ struct slot_metadata {
     // 1 if this slot is corrupted from a dm-verity corruption, 0
     // otherwise.
     uint8_t verity_corrupted : 1;
+    // Set to 1 by Amlogic boot control HALs whenever they mark the slot as
+    // successfully booted.
+    uint8_t amlogic_successful : 2;
     // Reserved for further use.
-    uint8_t reserved : 7;
+    uint8_t reserved : 5;
 } __attribute__((packed));
 
 /* Bootloader Control AB
@@ -84,12 +87,19 @@ struct bootloader_control {
     uint8_t recovery_tries_remaining : 3;
     // Status of any pending snapshot merge of dynamic partitions.
     uint8_t merge_status : 3;
-    // Ensure 4-bytes alignment for slot_info field.
-    uint8_t reserved0[1];
+    // Set by the Amlogic bootloader after rolling back to the other slot.
+    uint8_t roll_flag;
     // Per-slot information.  Up to 4 slots.
     struct slot_metadata slot_info[4];
+    // Amlogic copy of the snapshot merge status, 0xff once initialized.
+    uint8_t merge_flag;
+    // Set by the Amlogic bootloader on the first boot of a slot.
+    uint8_t firstboot;
+    // Used by the Amlogic bootloader.
+    uint8_t boot_tries_remaining;
+    uint8_t retest_times;
     // Reserved for further use.
-    uint8_t reserved1[8];
+    uint8_t reserved1[4];
     // CRC32 of all 28 bytes preceding this field (little endian
     // format).
     uint32_t crc32_le;
