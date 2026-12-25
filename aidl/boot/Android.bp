@@ -1,91 +1,92 @@
 //
 // SPDX-FileCopyrightText: 2022 The Android Open Source Project
+// SPDX-FileCopyrightText: The LineageOS Project
 // SPDX-License-Identifier: Apache-2.0
 //
 
-cc_defaults {
-    name: "android.hardware.boot-service_common",
-    relative_install_path: "hw",
-    defaults: ["libboot_control_defaults"],
-    srcs: [
-        "main.cpp",
-        "BootControl.cpp",
-    ],
-}
-
-cc_binary {
-    name: "android.hardware.boot-service.default",
-    defaults: ["android.hardware.boot-service_common"],
+cc_library_static {
+    name: "libboot_control.amlogic",
+    recovery_available: true,
     vendor: true,
-
-    stl: "c++_static",
+    srcs: [
+        "boot_control/boot_env.cpp",
+        "boot_control/libboot_control.cpp",
+    ],
+    export_include_dirs: ["boot_control/include"],
+    cflags: [
+        "-D_FILE_OFFSET_BITS=64",
+        "-Werror",
+        "-Wall",
+        "-Wextra",
+    ],
     shared_libs: [
-        "libbinder_ndk",
+        "libcutils",
         "liblog",
     ],
     static_libs: [
         "android.hardware.boot@1.1",
-        "android.hardware.boot-V1-ndk",
         "libbase",
-        "libboot_control",
+        "libbootloader_message",
+        "libfstab",
     ],
-
-    vintf_fragment_modules: [
-        "android.hardware.boot-service.default.xml",
-    ],
-
-    installable: false, // installed in APEX
+    target: {
+        recovery: {
+            shared_libs: ["libz"],
+        },
+        vendor: {
+            shared_libs: ["libsystemcontrolservice_stub"],
+        },
+    },
 }
 
-cc_binary {
-    name: "android.hardware.boot-service.default_recovery",
-    defaults: ["android.hardware.boot-service_common"],
-    init_rc: ["android.hardware.boot-service.default_recovery.rc"],
-    vintf_fragment_modules: ["android.hardware.boot-service.default.xml.recovery"],
-    recovery: true,
-
+cc_defaults {
+    name: "android.hardware.boot-service.amlogic_defaults",
+    relative_install_path: "hw",
+    srcs: [
+        "main.cpp",
+        "BootControl.cpp",
+    ],
     shared_libs: [
         "libbase",
         "libbinder_ndk",
+        "libcutils",
+        "liblog",
         "android.hardware.boot@1.1",
         "android.hardware.boot-V1-ndk",
     ],
     static_libs: [
-        "libboot_control",
+        "libboot_control.amlogic",
+        "libbootloader_message",
+        "libfstab",
     ],
 }
 
-prebuilt_etc {
-    name: "android.hardware.boot-service.default.rc",
-    src: "android.hardware.boot-service.default.rc",
-    installable: false,
+cc_binary {
+    name: "android.hardware.boot-service.amlogic",
+    defaults: ["android.hardware.boot-service.amlogic_defaults"],
+    vendor: true,
+    init_rc: ["android.hardware.boot-service.amlogic.rc"],
+    vintf_fragment_modules: ["android.hardware.boot-service.amlogic.xml"],
+    shared_libs: ["libsystemcontrolservice_stub"],
 }
 
-vintf_fragment {
-    name: "android.hardware.boot-service.default.xml.recovery",
-    src: "android.hardware.boot-service.default.xml",
+cc_binary {
+    name: "android.hardware.boot-service.amlogic_recovery",
+    defaults: ["android.hardware.boot-service.amlogic_defaults"],
     recovery: true,
+    init_rc: ["android.hardware.boot-service.amlogic_recovery.rc"],
+    vintf_fragment_modules: ["android.hardware.boot-service.amlogic.xml.recovery"],
+    shared_libs: ["libz"],
 }
 
 vintf_fragment {
-    name: "android.hardware.boot-service.default.xml",
-    src: "android.hardware.boot-service.default.xml",
+    name: "android.hardware.boot-service.amlogic.xml",
+    src: "android.hardware.boot-service.amlogic.xml",
     vendor: true,
 }
 
-apex {
-    name: "com.android.hardware.boot",
-    vendor: true,
-    manifest: "apex_manifest.json",
-    file_contexts: "apex_file_contexts",
-    key: "com.android.hardware.key",
-    certificate: ":com.android.hardware.certificate",
-    updatable: false,
-
-    binaries: [
-        "android.hardware.boot-service.default",
-    ],
-    prebuilts: [
-        "android.hardware.boot-service.default.rc",
-    ],
+vintf_fragment {
+    name: "android.hardware.boot-service.amlogic.xml.recovery",
+    src: "android.hardware.boot-service.amlogic.xml",
+    recovery: true,
 }
