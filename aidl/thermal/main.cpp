@@ -1,9 +1,8 @@
 /*
  * SPDX-FileCopyrightText: 2022 The Android Open Source Project
+ * SPDX-FileCopyrightText: The LineageOS Project
  * SPDX-License-Identifier: Apache-2.0
  */
-
-#define LOG_TAG "thermal_service_example"
 
 #include "Thermal.h"
 
@@ -11,7 +10,7 @@
 #include <android/binder_manager.h>
 #include <android/binder_process.h>
 
-using aidl::android::hardware::thermal::impl::example::Thermal;
+using aidl::android::hardware::thermal::impl::amlogic::Thermal;
 
 int main() {
     ABinderProcess_setThreadPoolMaxThreadCount(0);
