@@ -62,6 +62,13 @@ constexpr char kCecPowerStateProp[] = "persist.vendor.sys.cec.power_state";
 constexpr char kCecDebugProp[] = "persist.vendor.sys.cec_debug";
 constexpr char kDeviceTypeProp[] = "ro.hdmi.device_type";
 constexpr char kVendorIdProp[] = "ro.vendor.platform.hdmi.vendor_id";
+constexpr uint32_t kDeviceTypePlayback = 4;
+
+// One Touch Play opcodes
+constexpr uint8_t kOpImageViewOn = 0x04;
+constexpr uint8_t kOpTextViewOn = 0x0d;
+constexpr uint8_t kOpActiveSource = 0x82;
+
 constexpr uint32_t kDefaultVendorId = 1877008;  // 0x1ca410
 
 }  // namespace
@@ -132,6 +139,19 @@ ScopedAStatus HdmiCec::sendMessage(const CecMessage& message, SendMessageResult*
     if (!mCecEnabled) {
         *_aidl_return = SendMessageResult::FAIL;
         return ScopedAStatus::ok();
+    }
+
+    // The framework may still try One Touch Play right after a playback device went to sleep,
+    // which would wake the TV up again. Drop it while the system is not in control.
+    if (mIsPlayback && !mSystemCecControl && !message.body.empty()) {
+        switch (message.body[0]) {
+            case kOpImageViewOn:
+            case kOpTextViewOn:
+            case kOpActiveSource:
+                LOG(INFO) << "Dropping One Touch Play message while asleep";
+                *_aidl_return = SendMessageResult::SUCCESS;
+                return ScopedAStatus::ok();
+        }
     }
 
     unsigned char msgBuf[kCecMaxFrameSize] = {0};
@@ -205,6 +225,7 @@ ScopedAStatus HdmiCec::enableCec(bool value) {
 ScopedAStatus HdmiCec::enableSystemCecControl(bool value) {
     // The driver handles messages on its own (e.g. wakeup) when the system is not in control,
     // and pushes any message it stored meanwhile once control is handed back.
+    mSystemCecControl = value;
     SetProperty(kCecPowerStateProp, value ? "1" : "0");
     setOption(CEC_IOC_SET_OPTION_SYS_CTRL, value);
     return ScopedAStatus::ok();
@@ -260,6 +281,7 @@ HdmiCec::HdmiCec() {
     for (const auto& type : Split(GetProperty(kDeviceTypeProp, ""), ",")) {
         uint32_t deviceType;
         if (ParseUint(type, &deviceType)) {
+            mIsPlayback |= deviceType == kDeviceTypePlayback;
             setOption(CEC_IOC_SET_DEV_TYPE, deviceType);
         }
     }
