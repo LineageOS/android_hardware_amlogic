@@ -1,9 +1,10 @@
 /*
  * SPDX-FileCopyrightText: 2020 The Android Open Source Project
+ * SPDX-FileCopyrightText: The LineageOS Project
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#define LOG_TAG "android.hardware.usb.gadget.aidl-service"
+#define LOG_TAG "android.hardware.usb.gadget-service.amlogic"
 
 #include "UsbGadget.h"
 #include <dirent.h>
@@ -15,6 +16,8 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#include <android-base/properties.h>
+
 #include <aidl/android/frameworks/stats/IStats.h>
 
 namespace aidl {
@@ -23,54 +26,21 @@ namespace hardware {
 namespace usb {
 namespace gadget {
 
-string enabledPath;
-constexpr char kHsi2cPath[] = "/sys/devices/platform/10d50000.hsi2c";
-constexpr char kI2CPath[] = "/sys/devices/platform/10d50000.hsi2c/i2c-";
-constexpr char kAccessoryLimitCurrent[] = "i2c-max77759tcpc/usb_limit_accessory_current";
-constexpr char kAccessoryLimitCurrentEnable[] = "i2c-max77759tcpc/usb_limit_accessory_enable";
-
-UsbGadget::UsbGadget() : mGadgetIrqPath("") {}
-
-Status UsbGadget::getUsbGadgetIrqPath() {
-    std::string irqs;
-    size_t read_pos = 0;
-    size_t found_pos = 0;
-
-    if (!ReadFileToString(kProcInterruptsPath, &irqs)) {
-        ALOGE("cannot read all interrupts");
-        return Status::ERROR;
+UsbGadget::UsbGadget() {
+    if (kGadgetName.empty()) {
+        ALOGE("USB controller name not set");
+        abort();
+    }
+    if (access(OS_DESC_PATH, R_OK) != 0) {
+        ALOGE("configfs setup not done yet");
+        abort();
     }
 
-    while (true) {
-        found_pos = irqs.find_first_of("\n", read_pos);
-        if (found_pos == std::string::npos) {
-            ALOGI("the string of all interrupts is unexpected");
-            return Status::ERROR;
-        }
+    mMonitorFfs = new MonitorFfs(kGadgetName.c_str());
+}
 
-        std::string single_irq = irqs.substr(read_pos, found_pos - read_pos);
-
-        if (single_irq.find("dwc3", 0) != std::string::npos) {
-            unsigned int dwc3_irq_number;
-            size_t dwc3_pos = single_irq.find_first_of(":");
-            if (!ParseUint(single_irq.substr(0, dwc3_pos), &dwc3_irq_number)) {
-                ALOGI("unknown IRQ strings");
-                return Status::ERROR;
-            }
-
-            mGadgetIrqPath = kProcIrqPath + single_irq.substr(0, dwc3_pos) + kSmpAffinityList;
-            break;
-        }
-
-        if (found_pos == irqs.npos) {
-            ALOGI("USB gadget doesn't start");
-            return Status::ERROR;
-        }
-
-        read_pos = found_pos + 1;
-    }
-
-    return Status::SUCCESS;
+static inline std::string getUdcNodeHelper(const std::string path) {
+    return UDC_PATH + kGadgetName + "/" + path;
 }
 
 void currentFunctionsAppliedCallback(bool functionsApplied, void* payload) {
@@ -80,9 +50,6 @@ void currentFunctionsAppliedCallback(bool functionsApplied, void* payload) {
 
 ScopedAStatus UsbGadget::getCurrentUsbFunctions(const shared_ptr<IUsbGadgetCallback>& callback,
                                                 int64_t in_transactionId) {
-    if (callback == nullptr) {
-        return ScopedAStatus::fromExceptionCode(EX_NULL_POINTER);
-    }
     ScopedAStatus ret = callback->getCurrentUsbFunctionsCb(
             mCurrentUsbFunctions,
             mCurrentUsbFunctionsApplied ? Status::FUNCTIONS_APPLIED : Status::FUNCTIONS_NOT_APPLIED,
@@ -96,7 +63,7 @@ ScopedAStatus UsbGadget::getCurrentUsbFunctions(const shared_ptr<IUsbGadgetCallb
 ScopedAStatus UsbGadget::getUsbSpeed(const shared_ptr<IUsbGadgetCallback>& callback,
                                      int64_t in_transactionId) {
     std::string current_speed;
-    if (ReadFileToString(SPEED_PATH, &current_speed)) {
+    if (ReadFileToString(getUdcNodeHelper(SPEED_PATH), &current_speed)) {
         current_speed = Trim(current_speed);
         ALOGI("current USB speed is %s", current_speed.c_str());
         if (current_speed == "low-speed")
@@ -128,82 +95,192 @@ ScopedAStatus UsbGadget::getUsbSpeed(const shared_ptr<IUsbGadgetCallback>& callb
 }
 
 Status UsbGadget::tearDownGadget() {
+    if (Status(resetGadget()) != Status::SUCCESS) {
+        return Status::ERROR;
+    }
+
+    if (mMonitorFfs->isMonitorRunning()) {
+        mMonitorFfs->reset();
+    } else {
+        ALOGI("mMonitor not running");
+    }
     return Status::SUCCESS;
+}
+
+static Status validateAndSetVidPid(int64_t functions) {
+    Status ret;
+    const char *vid, *pid;
+
+    switch (functions) {
+        case GadgetFunction::MTP:
+            vid = "0x18d1";
+            pid = "0x4ee1";
+            break;
+        case GadgetFunction::ADB | GadgetFunction::MTP:
+            vid = "0x18d1";
+            pid = "0x4ee2";
+            break;
+        case GadgetFunction::RNDIS:
+            vid = "0x18d1";
+            pid = "0x4ee3";
+            break;
+        case GadgetFunction::ADB | GadgetFunction::RNDIS:
+            vid = "0x18d1";
+            pid = "0x4ee4";
+            break;
+        case GadgetFunction::PTP:
+            vid = "0x18d1";
+            pid = "0x4ee5";
+            break;
+        case GadgetFunction::ADB | GadgetFunction::PTP:
+            vid = "0x18d1";
+            pid = "0x4ee6";
+            break;
+        case GadgetFunction::ADB:
+            vid = "0x18d1";
+            pid = "0x4ee7";
+            break;
+        case GadgetFunction::MIDI:
+            vid = "0x18d1";
+            pid = "0x4ee8";
+            break;
+        case GadgetFunction::ADB | GadgetFunction::MIDI:
+            vid = "0x18d1";
+            pid = "0x4ee9";
+            break;
+        case GadgetFunction::ACCESSORY:
+            vid = "0x18d1";
+            pid = "0x2d00";
+            break;
+        case GadgetFunction::ADB | GadgetFunction::ACCESSORY:
+            vid = "0x18d1";
+            pid = "0x2d01";
+            break;
+        case GadgetFunction::AUDIO_SOURCE:
+            vid = "0x18d1";
+            pid = "0x2d02";
+            break;
+        case GadgetFunction::ADB | GadgetFunction::AUDIO_SOURCE:
+            vid = "0x18d1";
+            pid = "0x2d03";
+            break;
+        case GadgetFunction::ACCESSORY | GadgetFunction::AUDIO_SOURCE:
+            vid = "0x18d1";
+            pid = "0x2d04";
+            break;
+        case GadgetFunction::ADB | GadgetFunction::ACCESSORY | GadgetFunction::AUDIO_SOURCE:
+            vid = "0x18d1";
+            pid = "0x2d05";
+            break;
+        case GadgetFunction::NCM:
+            vid = "0x18d1";
+            pid = "0x4eeb";
+            break;
+        case GadgetFunction::ADB | GadgetFunction::NCM:
+            vid = "0x18d1";
+            pid = "0x4eec";
+            break;
+        default:
+            ALOGE("Combination not supported");
+            ret = Status::CONFIGURATION_NOT_SUPPORTED;
+            goto error;
+    }
+
+    ret = Status(setVidPid(vid, pid));
+    if (ret != Status::SUCCESS) {
+        ALOGE("Failed to update vid/pid");
+        goto error;
+    }
+error:
+    return ret;
 }
 
 ScopedAStatus UsbGadget::reset(const shared_ptr<IUsbGadgetCallback>& callback,
                                int64_t in_transactionId) {
+    ALOGI("USB Gadget reset");
+
+    if (!WriteStringToFile("none", PULLUP_PATH)) {
+        ALOGI("Gadget cannot be pulled down");
+        if (callback) callback->resetCb(Status::ERROR, in_transactionId);
+        return ScopedAStatus::fromServiceSpecificErrorWithMessage(-1,
+                                                                  "Gadget cannot be pulled down");
+    }
+
+    usleep(kDisconnectWaitUs);
+
+    if (!WriteStringToFile(kGadgetName, PULLUP_PATH)) {
+        ALOGI("Gadget cannot be pulled up");
+        if (callback) callback->resetCb(Status::ERROR, in_transactionId);
+        return ScopedAStatus::fromServiceSpecificErrorWithMessage(-1, "Gadget cannot be pulled up");
+    }
     if (callback) callback->resetCb(Status::SUCCESS, in_transactionId);
+
     return ScopedAStatus::ok();
 }
 
 Status UsbGadget::setupFunctions(long functions, const shared_ptr<IUsbGadgetCallback>& callback,
                                  uint64_t timeout, int64_t in_transactionId) {
     bool ffsEnabled = false;
-    if (timeout == 0) {
-        ALOGI("timeout not setup");
+    int i = 0;
+
+    // RNDIS is linked below, under the name the Amlogic configfs setup gives it
+    if (Status(addGenericAndroidFunctions(mMonitorFfs, functions & ~GadgetFunction::RNDIS,
+                                          &ffsEnabled, &i)) != Status::SUCCESS)
+        return Status::ERROR;
+
+    if ((functions & GadgetFunction::RNDIS) != 0) {
+        ALOGI("setCurrentUsbFunctions rndis");
+        if (linkFunction("rndis.gsi", i++)) return Status::ERROR;
     }
 
     if ((functions & GadgetFunction::ADB) != 0) {
         ffsEnabled = true;
+        if (Status(addAdb(mMonitorFfs, &i)) != Status::SUCCESS) return Status::ERROR;
     }
 
     if ((functions & GadgetFunction::NCM) != 0) {
         ALOGI("setCurrentUsbFunctions ncm");
+        if (linkFunction("ncm.gs6", i++)) return Status::ERROR;
     }
 
     // Pull up the gadget right away when there are no ffs functions.
     if (!ffsEnabled) {
+        if (!WriteStringToFile(kGadgetName, PULLUP_PATH)) return Status::ERROR;
         mCurrentUsbFunctionsApplied = true;
         if (callback)
             callback->setCurrentUsbFunctionsCb(functions, Status::SUCCESS, in_transactionId);
         return Status::SUCCESS;
     }
 
-    return Status::SUCCESS;
-}
+    mMonitorFfs->registerFunctionsAppliedCallback(&currentFunctionsAppliedCallback, this);
+    // Monitors the ffs paths to pull up the gadget when descriptors are written.
+    // Also takes of the pulling up the gadget again if the userspace process
+    // dies and restarts.
+    mMonitorFfs->startMonitor();
 
-Status getI2cBusHelper(string* name) {
-    DIR* dp;
+    if (kDebug) ALOGI("Mainthread in Cv");
 
-    dp = opendir(kHsi2cPath);
-    if (dp != NULL) {
-        struct dirent* ep;
-
-        while ((ep = readdir(dp))) {
-            if (ep->d_type == DT_DIR) {
-                if (string::npos != string(ep->d_name).find("i2c-")) {
-                    std::strtok(ep->d_name, "-");
-                    *name = std::strtok(NULL, "-");
-                }
-            }
+    if (callback) {
+        bool pullup = mMonitorFfs->waitForPullUp(timeout);
+        ScopedAStatus ret = callback->setCurrentUsbFunctionsCb(
+                functions, pullup ? Status::SUCCESS : Status::ERROR, in_transactionId);
+        if (!ret.isOk()) {
+            ALOGE("setCurrentUsbFunctionsCb error %s", ret.getDescription().c_str());
+            return Status::ERROR;
         }
-        closedir(dp);
-        return Status::SUCCESS;
     }
-
-    ALOGE("Failed to open %s", kHsi2cPath);
-    return Status::ERROR;
+    return Status::SUCCESS;
 }
 
 ScopedAStatus UsbGadget::setCurrentUsbFunctions(int64_t functions,
                                                 const shared_ptr<IUsbGadgetCallback>& callback,
-                                                int64_t timeoutMs, int64_t in_transactionId) {
+                                                int64_t timeout, int64_t in_transactionId) {
     std::unique_lock<std::mutex> lk(mLockSetCurrentFunction);
     std::string current_usb_power_operation_mode, current_usb_type;
     std::string usb_limit_sink_enable;
 
-    string accessoryCurrentLimitEnablePath, accessoryCurrentLimitPath, path;
-
     mCurrentUsbFunctions = functions;
     mCurrentUsbFunctionsApplied = false;
-
-    getI2cBusHelper(&path);
-    accessoryCurrentLimitPath = kI2CPath + path + "/" + kAccessoryLimitCurrent;
-    accessoryCurrentLimitEnablePath = kI2CPath + path + "/" + kAccessoryLimitCurrentEnable;
-
-    // Get the gadget IRQ number before tearDownGadget()
-    if (mGadgetIrqPath.empty()) getUsbGadgetIrqPath();
 
     // Unlink the gadget and stop the monitor if running.
     Status status = tearDownGadget();
@@ -214,60 +291,31 @@ ScopedAStatus UsbGadget::setCurrentUsbFunctions(int64_t functions,
     ALOGI("Returned from tearDown gadget");
 
     // Leave the gadget pulled down to give time for the host to sense disconnect.
-    // usleep(kDisconnectWaitUs);
+    usleep(kDisconnectWaitUs);
 
     if (functions == GadgetFunction::NONE) {
         if (callback == NULL)
             return ScopedAStatus::fromServiceSpecificErrorWithMessage(-1, "callback == NULL");
-        ScopedAStatus ret =
-                callback->setCurrentUsbFunctionsCb(functions, Status::SUCCESS, in_transactionId);
+        ScopedAStatus ret = callback->setCurrentUsbFunctionsCb(functions, status, in_transactionId);
         if (!ret.isOk())
             ALOGE("Error while calling setCurrentUsbFunctionsCb %s", ret.getDescription().c_str());
         return ScopedAStatus::fromServiceSpecificErrorWithMessage(
                 -1, "Error while calling setCurrentUsbFunctionsCb");
     }
 
-    status = setupFunctions(functions, callback, timeoutMs, in_transactionId);
+    status = validateAndSetVidPid(functions);
+
     if (status != Status::SUCCESS) {
         goto error;
     }
 
-    if (functions & GadgetFunction::NCM) {
-        if (!mGadgetIrqPath.empty()) {
-            if (!WriteStringToFile(BIG_CORE, mGadgetIrqPath))
-                ALOGI("Cannot move gadget IRQ to big core, path:%s", mGadgetIrqPath.c_str());
-        }
-    } else {
-        if (!mGadgetIrqPath.empty()) {
-            if (!WriteStringToFile(MEDIUM_CORE, mGadgetIrqPath))
-                ALOGI("Cannot move gadget IRQ to medium core, path:%s", mGadgetIrqPath.c_str());
-        }
-    }
-
-    if (ReadFileToString(CURRENT_USB_TYPE_PATH, &current_usb_type))
-        current_usb_type = Trim(current_usb_type);
-
-    if (ReadFileToString(CURRENT_USB_POWER_OPERATION_MODE_PATH, &current_usb_power_operation_mode))
-        current_usb_power_operation_mode = Trim(current_usb_power_operation_mode);
-
-    if (functions & GadgetFunction::ACCESSORY && current_usb_type == "Unknown SDP [CDP] DCP" &&
-        (current_usb_power_operation_mode == "default" ||
-         current_usb_power_operation_mode == "1.5A")) {
-        if (!WriteStringToFile("1300000", accessoryCurrentLimitPath)) {
-            ALOGI("Write 1.3A to limit current fail");
-        } else {
-            if (!WriteStringToFile("1", accessoryCurrentLimitEnablePath)) {
-                ALOGI("Enable limit current fail");
-            }
-        }
-    } else {
-        if (!WriteStringToFile("0", accessoryCurrentLimitEnablePath))
-            ALOGI("unvote accessory limit current failed");
+    status = setupFunctions(functions, callback, timeout, in_transactionId);
+    if (status != Status::SUCCESS) {
+        goto error;
     }
 
     ALOGI("Usb Gadget setcurrent functions called successfully");
-    return ScopedAStatus::fromServiceSpecificErrorWithMessage(
-            -1, "Usb Gadget setcurrent functions called successfully");
+    return ScopedAStatus::ok();
 
 error:
     ALOGI("Usb Gadget setcurrent functions failed");
