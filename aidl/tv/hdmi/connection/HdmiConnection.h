@@ -1,14 +1,19 @@
 /*
  * SPDX-FileCopyrightText: 2022 The Android Open Source Project
+ * SPDX-FileCopyrightText: The LineageOS Project
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#pragma once
+
 #include <aidl/android/hardware/tv/hdmi/connection/BnHdmiConnection.h>
 #include <aidl/android/hardware/tv/hdmi/connection/Result.h>
-#include <algorithm>
-#include <vector>
+#include <android-base/unique_fd.h>
 
-using namespace std;
+#include <map>
+#include <mutex>
+#include <thread>
+#include <vector>
 
 namespace android {
 namespace hardware {
@@ -25,12 +30,8 @@ using ::aidl::android::hardware::tv::hdmi::connection::IHdmiConnection;
 using ::aidl::android::hardware::tv::hdmi::connection::IHdmiConnectionCallback;
 using ::aidl::android::hardware::tv::hdmi::connection::Result;
 
-#define HDMI_MSG_IN_FIFO "/dev/hdmi_in_pipe"
-#define MESSAGE_BODY_MAX_LENGTH 4
-
-struct HdmiConnectionMock : public BnHdmiConnection {
-    HdmiConnectionMock();
-    ~HdmiConnectionMock();
+struct HdmiConnection : public BnHdmiConnection {
+    HdmiConnection();
     ::ndk::ScopedAStatus getPortInfo(std::vector<HdmiPortInfo>* _aidl_return) override;
     ::ndk::ScopedAStatus isConnected(int32_t portId, bool* _aidl_return) override;
     ::ndk::ScopedAStatus setCallback(
@@ -38,41 +39,28 @@ struct HdmiConnectionMock : public BnHdmiConnection {
     ::ndk::ScopedAStatus setHpdSignal(HpdSignal signal, int32_t portId) override;
     ::ndk::ScopedAStatus getHpdSignal(int32_t portId, HpdSignal* _aidl_return) override;
 
-    void printEventBuf(const char* msg_buf, int len);
-
   private:
-    static void* __threadLoop(void* data);
     void threadLoop();
-    int readMessageFromFifo(unsigned char* buf, int msgCount);
-    void handleHotplugMessage(unsigned char* msgBuf);
-    void stopThread();
-
-  private:
+    std::vector<HdmiPortInfo> readPortInfo();
+    bool readConnectStatus(int32_t portId);
+    void handleHotplugEvent();
     static void serviceDied(void* cookie);
+
+    android::base::unique_fd mFd;
+    android::base::unique_fd mUeventFd;
+    std::thread mThread;
+
+    std::mutex mLock;
     std::shared_ptr<IHdmiConnectionCallback> mCallback;
-
-    // Variables for the virtual HDMI hal impl
-    std::vector<HdmiPortInfo> mPortInfos;
-    std::vector<bool> mPortConnectionStatus;
-
-    // Port configuration
-    uint16_t mPhysicalAddress = 0xFFFF;
-    int mTotalPorts = 1;
-
-    // HPD Signal being used
-    std::vector<HpdSignal> mHpdSignal;
-
-    // Testing variables
-    // Input file descriptor
-    int mInputFile;
-    bool mHdmiThreadRun = true;
-    pthread_t mThreadId = 0;
-
     ::ndk::ScopedAIBinder_DeathRecipient mDeathRecipient;
+    std::vector<HdmiPortInfo> mPortInfos;
+    std::map<int32_t, bool> mPortConnectionStatus;
+    std::map<int32_t, HpdSignal> mHpdSignal;
 };
+
 }  // namespace implementation
 }  // namespace connection
 }  // namespace hdmi
-}  // Namespace tv
+}  // namespace tv
 }  // namespace hardware
 }  // namespace android
