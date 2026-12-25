@@ -1,5 +1,6 @@
 /*
  * SPDX-FileCopyrightText: 2015 The Android Open Source Project
+ * SPDX-FileCopyrightText: The LineageOS Project
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -8,9 +9,14 @@
 #include <endian.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <string.h>
+#include <sys/statvfs.h>
+#include <unistd.h>
 
+#include <iterator>
 #include <string>
+#include <vector>
 
 #include <android-base/file.h>
 #include <android-base/logging.h>
@@ -18,6 +24,8 @@
 #include <android-base/stringprintf.h>
 #include <android-base/unique_fd.h>
 #include <bootloader_message/bootloader_message.h>
+#include <cutils/android_reboot.h>
+#include <libboot_control/boot_env.h>
 
 #include "private/boot_control_definition.h"
 
@@ -58,6 +66,149 @@ static uint32_t CRC32(const uint8_t* buf, size_t size) {
 
     return ~ret;
 }
+
+namespace {
+
+// The first sectors of the eMMC user area, holding the GPT header when the
+// device uses one instead of the Amlogic partition table in the device tree.
+constexpr char kEmmcDevice[] = "/dev/block/by-name/mmcblk0";
+constexpr char kGptSignature[] = "EFI PART";
+constexpr off_t kGptHeaderOffset = 512;
+
+// Written once the TEE may commit the anti-rollback versions of the slot.
+constexpr char kSysBootComplete[] = "/sys/class/tee_info/sys_boot_complete";
+
+constexpr char kUpdateEngineNextOperation[] =
+        "/data/misc/update_engine/prefs/update-state-next-operation";
+
+// The first boot of an update is rolled back when /data is nearly full.
+constexpr char kDataPath[] = "/data";
+constexpr uint64_t kMinDataFreeBytes = 200 * 1024 * 1024;
+
+// Without GPT, the bootloader slots are the eMMC boot areas, and the update
+// has to be copied to the bootloader partition, past its signed header.
+constexpr size_t kBootloaderMaxSize = 4 * 1024 * 1024;
+constexpr off_t kBootloaderOffset = 512;
+constexpr off_t kBootloaderImageGptOffset = 0x3dfe00;
+constexpr const char* kBootloaderSlots[] = {"/dev/block/bootloader0", "/dev/block/bootloader1"};
+constexpr char kBootloaderDevice[] = "/dev/block/by-name/bootloader";
+
+bool HasGptSignature(const char* sector) {
+    return memcmp(sector, kGptSignature, strlen(kGptSignature)) == 0;
+}
+
+// Returns 1 for GPT, 0 for the device tree partition table and -1 on error.
+int GetGptMode() {
+    char buffer[kGptHeaderOffset * 2];
+    android::base::unique_fd fd(open(kEmmcDevice, O_RDONLY | O_CLOEXEC));
+    if (fd < 0 || !android::base::ReadFully(fd, buffer, sizeof(buffer))) {
+        PLOG(ERROR) << "Failed to read " << kEmmcDevice;
+        return -1;
+    }
+    bool gpt = HasGptSignature(buffer + kGptHeaderOffset);
+    LOG(INFO) << "Device uses " << (gpt ? "GPT" : "the device tree partition table");
+    return gpt ? 1 : 0;
+}
+
+bool IsSysBootComplete() {
+    std::string value;
+    return android::base::ReadFileToString(kSysBootComplete, &value) && value.starts_with("1");
+}
+
+void SetSysBootComplete() {
+    // The node expects the terminating NUL as well.
+    android::base::unique_fd fd(open(kSysBootComplete, O_WRONLY | O_CLOEXEC));
+    if (fd < 0 || !android::base::WriteFully(fd, "1", 2)) {
+        PLOG(ERROR) << "Failed to write " << kSysBootComplete;
+    }
+}
+
+// Returns the free space of |path| in bytes, or -1 on error.
+int64_t GetFreeBytes(const char* path) {
+    struct statvfs stats;
+    if (statvfs(path, &stats) != 0) {
+        PLOG(ERROR) << "Failed to statvfs " << path;
+        return -1;
+    }
+    if (stats.f_bsize == 0) {
+        LOG(ERROR) << "Invalid block size for " << path;
+        return -1;
+    }
+    return static_cast<int64_t>(stats.f_bfree) * stats.f_bsize;
+}
+
+void TriggerPanic() {
+    android::base::unique_fd fd(open("/proc/sysrq-trigger", O_WRONLY | O_CLOEXEC));
+    if (fd < 0 || !android::base::WriteFully(fd, "c", 1)) {
+        PLOG(ERROR) << "Failed to trigger a panic";
+    }
+}
+
+void* RebootThread(void*) {
+    // Give the boot up to 3 seconds to complete before rebooting.
+    for (int i = 0; i < 3; i++) {
+        if (android::base::GetProperty("sys.boot_completed", "") == "1") break;
+        sleep(1);
+    }
+    if (android_reboot(ANDROID_RB_RESTART2, 0, nullptr) != 0) {
+        PLOG(ERROR) << "Failed to reboot";
+    }
+    return nullptr;
+}
+
+// Reboots asynchronously, so that the calling HAL method can still return.
+void RebootForAntiRollback() {
+    LOG(INFO) << "Rebooting to commit the anti-rollback versions";
+    pthread_t thread;
+    if (pthread_create(&thread, nullptr, RebootThread, nullptr) != 0) {
+        LOG(ERROR) << "Failed to create the reboot thread";
+        return;
+    }
+    pthread_detach(thread);
+}
+
+// Copies the bootloader update_engine wrote to the eMMC boot area of |slot|
+// to the bootloader partition, which is always booted first, and asks U-Boot
+// to verify it on the next boot.
+bool WriteBootloaderForDtsMode(unsigned int slot) {
+    if (slot >= std::size(kBootloaderSlots)) return false;
+
+    const size_t size = kBootloaderMaxSize - kBootloaderOffset;
+    std::vector<char> image(size);
+    android::base::unique_fd src(open(kBootloaderSlots[slot], O_RDONLY | O_CLOEXEC));
+    if (src < 0 || !android::base::ReadFully(src, image.data(), size)) {
+        PLOG(ERROR) << "Failed to read " << kBootloaderSlots[slot];
+        return false;
+    }
+
+    // A bootloader carrying a GPT can't be used without GPT.
+    if (HasGptSignature(image.data() + kBootloaderImageGptOffset + kGptHeaderOffset)) {
+        LOG(ERROR) << "Bootloader has a GPT, not updating it";
+        return true;
+    }
+
+    android::base::unique_fd dst(open(kBootloaderDevice, O_WRONLY | O_CLOEXEC));
+    if (dst < 0 || lseek(dst, kBootloaderOffset, SEEK_SET) != kBootloaderOffset ||
+        !android::base::WriteFully(dst, image.data(), size) || fsync(dst) != 0) {
+        PLOG(ERROR) << "Failed to write " << kBootloaderDevice;
+        return false;
+    }
+
+    android::bootable::SetBootEnv("reboot_status", "reboot_next");
+    android::bootable::SetBootEnv("expect_index", "0");
+    android::bootable::SetBootEnv("update_env", "1");
+    return true;
+}
+
+// Whether the slot switch comes from a real update rather than from fastbootd
+// or a generic system image, in which case the bootloader is left alone.
+bool IsBootloaderUpdate() {
+    return android::base::GetProperty("ro.product.device", "") != "generic" &&
+           android::base::GetProperty("init.svc.fastbootd", "") != "running" &&
+           android::base::GetProperty("sys.usb.config", "") != "fastboot";
+}
+
+}  // namespace
 
 // Return the little-endian representation of the CRC-32 of the first fields
 // in |boot_ctrl| up to the crc32_le field.
@@ -167,6 +318,7 @@ void InitDefaultBootloaderControl(BootControl* control, bootloader_control* boot
         boot_ctrl->slot_info[slot] = entry;
     }
     boot_ctrl->recovery_tries_remaining = 0;
+    boot_ctrl->merge_flag = 0xff;
 
     boot_ctrl->crc32_le = BootloaderControlLECRC(boot_ctrl);
 }
@@ -193,7 +345,12 @@ bool BootControl::Init() {
         LOG(ERROR) << "Slot suffix property is not set";
         return false;
     }
-    current_slot_ = SlotSuffixToIndex(suffix_prop.c_str());
+    int current_slot = SlotSuffixToIndex(suffix_prop.c_str());
+    if (current_slot < 0) {
+        LOG(ERROR) << "Invalid slot suffix " << suffix_prop;
+        return false;
+    }
+    current_slot_ = current_slot;
 
     std::string err;
     std::string device = get_bootloader_message_blk_device(&err);
@@ -228,6 +385,16 @@ bool BootControl::Init() {
         return false;
     }
 
+    // After the bootloader rolled back an update, make update_engine start over.
+    if (boot_ctrl.roll_flag == 1) {
+        LOG(INFO) << "Bootloader rolled back, resetting the update_engine progress";
+        if (unlink(kUpdateEngineNextOperation) != 0 && errno != ENOENT) {
+            PLOG(ERROR) << "Failed to remove " << kUpdateEngineNextOperation;
+        }
+        boot_ctrl.roll_flag = 0;
+        UpdateAndSaveBootloaderControl(device.c_str(), &boot_ctrl);
+    }
+
     num_slots_ = boot_ctrl.nb_slot;
     return true;
 }
@@ -244,12 +411,39 @@ bool BootControl::MarkBootSuccessful() {
     bootloader_control bootctrl;
     if (!LoadBootloaderControl(misc_device_, &bootctrl)) return false;
 
+    bootctrl.merge_flag = 0;
+    bootctrl.firstboot = 0;
+
+    bool reboot = false;
+    if (!bootctrl.slot_info[current_slot_].successful_boot) {
+        // Let the TEE commit the anti-rollback versions of the new slot, which
+        // takes effect on the next boot.
+        if (!IsSysBootComplete()) {
+            SetSysBootComplete();
+            reboot = true;
+        }
+
+        // Roll back an update that left too little space on /data.
+        int64_t free_bytes = GetFreeBytes(kDataPath);
+        if (free_bytes < 0) return false;
+        if (static_cast<uint64_t>(free_bytes) < kMinDataFreeBytes) {
+            LOG(ERROR) << "Only " << free_bytes << " bytes free on " << kDataPath
+                       << ", rolling back";
+            TriggerPanic();
+            return false;
+        }
+    }
+
     bootctrl.slot_info[current_slot_].successful_boot = 1;
+    bootctrl.slot_info[current_slot_].amlogic_successful = 1;
     // tries_remaining == 0 means that the slot is not bootable anymore, make
     // sure we mark the current slot as bootable if it succeeds in the last
     // attempt.
     bootctrl.slot_info[current_slot_].tries_remaining = 1;
-    return UpdateAndSaveBootloaderControl(misc_device_, &bootctrl);
+    bool ret = UpdateAndSaveBootloaderControl(misc_device_, &bootctrl);
+
+    if (reboot) RebootForAntiRollback();
+    return ret;
 }
 
 unsigned int BootControl::GetActiveBootSlot() {
@@ -279,6 +473,9 @@ bool BootControl::SetActiveBootSlot(unsigned int slot) {
     bootloader_control bootctrl;
     if (!LoadBootloaderControl(misc_device_, &bootctrl)) return false;
 
+    int gpt_mode = GetGptMode();
+    if (gpt_mode < 0) return false;
+
     // Set every other slot with a lower priority than the new "active" slot.
     const unsigned int kActivePriority = 15;
     const unsigned int kActiveTries = 6;
@@ -301,7 +498,23 @@ bool BootControl::SetActiveBootSlot(unsigned int slot) {
     // slot would be flip.
     if (slot != current_slot_) bootctrl.slot_info[slot].verity_corrupted = 0;
 
-    return UpdateAndSaveBootloaderControl(misc_device_, &bootctrl);
+    if (!UpdateAndSaveBootloaderControl(misc_device_, &bootctrl)) return false;
+
+    if (!IsBootloaderUpdate()) return true;
+
+    if (gpt_mode) {
+        // Ask U-Boot to sync the bootloader slots on the next boot.
+        std::string write_boot;
+        if (GetBootEnv("write_boot", &write_boot) && write_boot == "0") {
+            SetBootEnv("write_boot", "1");
+        }
+        return true;
+    }
+
+    bool ret = WriteBootloaderForDtsMode(slot);
+    // Without GPT, U-Boot updates the device tree from the new slot.
+    SetBootEnv("update_dt", "1");
+    return ret;
 }
 
 bool BootControl::SetSlotAsUnbootable(unsigned int slot) {
@@ -341,6 +554,16 @@ bool BootControl::IsSlotMarkedSuccessful(unsigned int slot) {
     bootloader_control bootctrl;
     if (!LoadBootloaderControl(misc_device_, &bootctrl)) return false;
 
+    if (bootctrl.firstboot == 1 && android::base::GetProperty("sys.boot_completed", "") == "1") {
+        bootctrl.firstboot = 0;
+        UpdateAndSaveBootloaderControl(misc_device_, &bootctrl);
+
+        if (bootctrl.slot_info[slot].successful_boot && !IsSysBootComplete()) {
+            SetSysBootComplete();
+            RebootForAntiRollback();
+        }
+    }
+
     return bootctrl.slot_info[slot].successful_boot && bootctrl.slot_info[slot].tries_remaining;
 }
 
@@ -349,6 +572,12 @@ bool BootControl::IsValidSlot(unsigned int slot) {
 }
 
 bool BootControl::SetSnapshotMergeStatus(MergeStatus status) {
+    // The Amlogic bootloader reads its own copy of the merge status.
+    bootloader_control bootctrl;
+    if (LoadBootloaderControl(misc_device_, &bootctrl)) {
+        bootctrl.merge_flag = static_cast<uint8_t>(status);
+        UpdateAndSaveBootloaderControl(misc_device_, &bootctrl);
+    }
     return SetMiscVirtualAbMergeStatus(current_slot_, status);
 }
 
