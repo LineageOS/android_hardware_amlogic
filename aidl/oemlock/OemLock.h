@@ -1,11 +1,14 @@
 /*
  * SPDX-FileCopyrightText: 2020 The Android Open Source Project
+ * SPDX-FileCopyrightText: The LineageOS Project
  * SPDX-License-Identifier: Apache-2.0
  */
 
 #pragma once
 
 #include <aidl/android/hardware/oemlock/BnOemLock.h>
+
+#include <mutex>
 
 namespace aidl {
 namespace android {
@@ -29,8 +32,7 @@ struct OemLock : public BnOemLock {
     ::ndk::ScopedAStatus setOemUnlockAllowedByDevice(bool in_allowed) override;
 
   private:
-    bool mAllowedByCarrier = false;
-    bool mAllowedByDevice = false;
+    std::mutex mLock;
 };
 
 }  // namespace oemlock
