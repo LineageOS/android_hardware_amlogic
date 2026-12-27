@@ -18,5 +18,8 @@ cc_library_shared {
         "-DDEBUGLEVEL_1",
         "-Wall",
         "-Werror",
-    ],
+    ] + select(soong_config_variable("amlogic_libteec", "legacy_dprintf"), {
+        true: ["-DTEEC_LEGACY_DPRINTF"],
+        default: [],
+    }),
 }
