@@ -64,14 +64,28 @@
  */
 #define __PRINTFLIKE(__fmt, __varargs) __attribute__((__format__(__printf__, __fmt, __varargs)))
 
-void _dprintf(const char* function, int line, int level, const char* prefix, const char* fmt, ...)
-        __PRINTFLIKE(5, 6);
+/*
+ * Older optee_client releases pass the length of the function name as second
+ * parameter. Prebuilts from that time still call _dprintf() that way.
+ */
+#ifdef TEEC_LEGACY_DPRINTF
+#define DPRINTF_FLEN_PARAM int flen,
+#define DPRINTF_FLEN_ARG 0,
+#define DPRINTF_PRINTFLIKE __PRINTFLIKE(6, 7)
+#else
+#define DPRINTF_FLEN_PARAM
+#define DPRINTF_FLEN_ARG
+#define DPRINTF_PRINTFLIKE __PRINTFLIKE(5, 6)
+#endif
 
-#define dprintf(level, x...)                                       \
-    do {                                                           \
-        if ((level) <= DEBUGLEVEL) {                               \
-            _dprintf(__func__, __LINE__, level, BINARY_PREFIX, x); \
-        }                                                          \
+void _dprintf(const char* function, DPRINTF_FLEN_PARAM int line, int level, const char* prefix,
+              const char* fmt, ...) DPRINTF_PRINTFLIKE;
+
+#define dprintf(level, x...)                                                        \
+    do {                                                                            \
+        if ((level) <= DEBUGLEVEL) {                                                \
+            _dprintf(__func__, DPRINTF_FLEN_ARG __LINE__, level, BINARY_PREFIX, x); \
+        }                                                                           \
     } while (0)
 
 #define EMSG(fmt, ...) dprintf(TRACE_ERROR, fmt "\n", ##__VA_ARGS__)
@@ -88,9 +102,9 @@ void _dprintf(const char* function, int line, int level, const char* prefix, con
         return r;                                     \
     } while (0)
 
-#define dprintf_raw(level, x...)                                              \
-    do {                                                                      \
-        if ((level) <= DEBUGLEVEL) _dprintf(0, 0, (level), BINARY_PREFIX, x); \
+#define dprintf_raw(level, x...)                                                               \
+    do {                                                                                       \
+        if ((level) <= DEBUGLEVEL) _dprintf(0, DPRINTF_FLEN_ARG 0, (level), BINARY_PREFIX, x); \
     } while (0)
 
 #define EMSG_RAW(fmt, ...) dprintf_raw(TRACE_ERROR, fmt, ##__VA_ARGS__)
