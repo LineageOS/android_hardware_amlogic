@@ -44,7 +44,8 @@ static void log_to_file(const char* buffer) {
 
 static const char* const trace_level_strings[] = {"", "ERR", "INF", "DBG", "FLW"};
 
-void _dprintf(const char* function, int line, int level, const char* prefix, const char* fmt, ...) {
+void _dprintf(const char* function, DPRINTF_FLEN_PARAM int line, int level, const char* prefix,
+              const char* fmt, ...) {
     char msg[MAX_PRINT_SIZE];
     int n = 0;
     va_list ap;
