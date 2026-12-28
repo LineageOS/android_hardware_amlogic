@@ -6,8 +6,7 @@
 
 #pragma once
 
-#include <media/MicrophoneInfo.h>
-#include <media/audiohal/EffectHalInterface.h>
+#include <media/audiohal/UnsupportedTypes.h>
 #include <system/audio.h>
 #include <utils/Errors.h>
 #include <utils/RefBase.h>
@@ -90,8 +89,7 @@ class DeviceHalInterface : public RefBase {
     virtual status_t setAudioPortConfig(const struct audio_port_config* config) = 0;
 
     // List microphones
-    virtual status_t getMicrophones(std::vector<media::MicrophoneInfo>* microphones) = 0;
-
+    virtual status_t getMicrophones(std::vector<media::MicrophoneInfoFw>* microphones) = 0;
     virtual status_t addDeviceEffect(audio_port_handle_t device, sp<EffectHalInterface> effect) = 0;
     virtual status_t removeDeviceEffect(audio_port_handle_t device,
                                         sp<EffectHalInterface> effect) = 0;

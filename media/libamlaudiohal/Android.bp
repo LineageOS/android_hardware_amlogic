@@ -1,0 +1,50 @@
+//
+// SPDX-FileCopyrightText: The LineageOS Project
+// SPDX-License-Identifier: Apache-2.0
+//
+
+// Client of the HIDL audio HAL used by the prebuilt libamaudioutils and
+// libAmlAudioOutPort. These call it through vtables, so the interfaces must
+// keep the layout of the stock library, which differs from current AOSP.
+cc_library_shared {
+    name: "libamlaudiohal.7.0",
+    vendor: true,
+    srcs: [
+        "ConversionHelperHidl.cpp",
+        "DeviceHalHidl.cpp",
+        "DevicesFactoryHalHidl.cpp",
+        "DevicesFactoryHalInterface.cpp",
+        "HalDeathHandlerHidl.cpp",
+        "StreamHalHidl.cpp",
+    ],
+    local_include_dirs: ["include"],
+    cflags: [
+        "-Wall",
+        "-Werror",
+        "-fvisibility=hidden",
+        "-DMAJOR_VERSION=7",
+        "-DMINOR_VERSION=0",
+        "-include common/all-versions/VersionMacro.h",
+    ],
+    header_libs: [
+        "android.hardware.audio.common.util@all-versions",
+        "libaudio_system_headers",
+        "libmedia_helper_headers",
+        "libmediautils_headers",
+    ],
+    shared_libs: [
+        "android.hardware.audio.common-util",
+        "android.hardware.audio.common@7.0",
+        "android.hardware.audio.common@7.0-util",
+        "android.hardware.audio@7.0",
+        "android.hardware.audio@7.0-util",
+        "libaudioutils",
+        "libbase",
+        "libcutils",
+        "libfmq",
+        "libhidlbase",
+        "liblog",
+        "libmedia_helper",
+        "libutils",
+    ],
+}

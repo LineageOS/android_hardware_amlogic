@@ -1,5 +1,6 @@
 /*
  * SPDX-FileCopyrightText: 2017 The Android Open Source Project
+ * SPDX-FileCopyrightText: The LineageOS Project
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -8,7 +9,7 @@
 
 #include <utils/Log.h>
 
-#include <media/audiohal/hidl/HalDeathHandler.h>
+#include "HalDeathHandler.h"
 
 namespace android {
 
@@ -35,13 +36,13 @@ void HalDeathHandler::unregisterAtExitHandler(void* cookie) {
 
 void HalDeathHandler::serviceDied(uint64_t /*cookie*/, const wp<IBase>& /*who*/) {
     // No matter which of the service objects has died,
-    // we need to run all the registered handlers and exit.
+    // we need to run all the registered handlers. Unlike audioserver, do not exit,
+    // as this library is loaded by other vendor processes.
     std::lock_guard<std::mutex> guard(mHandlersLock);
     for (const auto& handler : mHandlers) {
         handler.second();
     }
-    ALOGE("HAL server crashed, audio server is restarting");
-    _exit(1);  // Avoid calling atexit handlers, as this code runs on a thread from RPC threadpool.
+    ALOGE("HAL server crashed");
 }
 
 }  // namespace android

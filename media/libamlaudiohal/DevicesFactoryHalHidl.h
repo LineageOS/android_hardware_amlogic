@@ -9,9 +9,7 @@
 #include <mutex>
 #include <vector>
 
-// clang-format off
-#include PATH(android/hardware/audio/FILE_VERSION/IDevicesFactory.h)
-// clang-format on
+#include <android/hardware/audio/7.0/IDevicesFactory.h>
 #include <media/audiohal/DevicesFactoryHalInterface.h>
 #include <utils/Errors.h>
 #include <utils/RefBase.h>
@@ -33,6 +31,8 @@ class DevicesFactoryHalHidl : public DevicesFactoryHalInterface {
     status_t openDevice(const char* name, sp<DeviceHalInterface>* device) override;
 
     status_t getHalPids(std::vector<pid_t>* pids) override;
+
+    status_t registerAtExitHandler(void* cookie, std::function<void()> handler) override;
 
     status_t setCallbackOnce(sp<DevicesFactoryHalCallback> callback) override;
 
