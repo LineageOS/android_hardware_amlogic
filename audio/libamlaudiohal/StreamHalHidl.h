@@ -1,10 +1,10 @@
 /*
  * SPDX-FileCopyrightText: 2016 The Android Open Source Project
+ * SPDX-FileCopyrightText: The LineageOS Project
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#ifndef ANDROID_HARDWARE_STREAM_HAL_HIDL_H
-#define ANDROID_HARDWARE_STREAM_HAL_HIDL_H
+#pragma once
 
 #include <atomic>
 
@@ -263,5 +263,3 @@ class StreamInHalHidl : public StreamInHalInterface, public StreamHalHidl {
 
 }  // namespace CPP_VERSION
 }  // namespace android
-
-#endif  // ANDROID_HARDWARE_STREAM_HAL_HIDL_H

@@ -1,10 +1,10 @@
 /*
  * SPDX-FileCopyrightText: 2017 The Android Open Source Project
+ * SPDX-FileCopyrightText: The LineageOS Project
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#ifndef ANDROID_HARDWARE_STREAM_POWER_LOG_H
-#define ANDROID_HARDWARE_STREAM_POWER_LOG_H
+#pragma once
 
 #include <audio_utils/PowerLog.h>
 #include <audio_utils/clock.h>
@@ -81,5 +81,3 @@ class StreamPowerLog {
 
 }  // namespace CPP_VERSION
 }  // namespace android
-
-#endif  // ANDROID_HARDWARE_STREAM_POWER_LOG_H

@@ -1,10 +1,10 @@
 /*
  * SPDX-FileCopyrightText: 2016 The Android Open Source Project
+ * SPDX-FileCopyrightText: The LineageOS Project
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#ifndef ANDROID_HARDWARE_DEVICES_FACTORY_HAL_HIDL_H
-#define ANDROID_HARDWARE_DEVICES_FACTORY_HAL_HIDL_H
+#pragma once
 
 #include <mutex>
 #include <vector>
@@ -51,5 +51,3 @@ class DevicesFactoryHalHidl : public DevicesFactoryHalInterface {
 
 }  // namespace CPP_VERSION
 }  // namespace android
-
-#endif  // ANDROID_HARDWARE_DEVICES_FACTORY_HAL_HIDL_H
