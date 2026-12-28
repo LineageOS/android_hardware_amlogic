@@ -9,6 +9,7 @@
 #include <media/audiohal/DeviceHalInterface.h>
 #include <utils/Errors.h>
 #include <utils/RefBase.h>
+#include <functional>
 #include <vector>
 
 namespace android {
@@ -25,6 +26,8 @@ class DevicesFactoryHalInterface : public RefBase {
     virtual status_t openDevice(const char* name, sp<DeviceHalInterface>* device) = 0;
 
     virtual status_t getHalPids(std::vector<pid_t>* pids) = 0;
+
+    virtual status_t registerAtExitHandler(void* cookie, std::function<void()> handler) = 0;
 
     // Sets a DevicesFactoryHalCallback to notify the client.
     // The callback can be only set once.

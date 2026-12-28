@@ -6,14 +6,12 @@
 
 #pragma once
 
-#include <vector>
-
-#include <media/MicrophoneInfo.h>
-#include <media/audiohal/EffectHalInterface.h>
+#include <media/audiohal/UnsupportedTypes.h>
 #include <system/audio.h>
 #include <utils/Errors.h>
 #include <utils/RefBase.h>
 #include <utils/String8.h>
+#include <vector>
 
 namespace android {
 
@@ -97,7 +95,7 @@ class StreamOutHalInterfaceCallback : public virtual RefBase {
 
 class StreamOutHalInterfaceEventCallback : public virtual RefBase {
   public:
-    virtual void onCodecFormatChanged(const std::basic_string<uint8_t>& metadataBs) = 0;
+    virtual void onCodecFormatChanged(const std::vector<uint8_t>& metadataBs) = 0;
 
   protected:
     StreamOutHalInterfaceEventCallback() {}
@@ -201,8 +199,7 @@ class StreamInHalInterface : public virtual StreamHalInterface {
     virtual status_t getCapturePosition(int64_t* frames, int64_t* time) = 0;
 
     // Get active microphones
-    virtual status_t getActiveMicrophones(std::vector<media::MicrophoneInfo>* microphones) = 0;
-
+    virtual status_t getActiveMicrophones(std::vector<media::MicrophoneInfoFw>* microphones) = 0;
     // Set direction for capture processing
     virtual status_t setPreferredMicrophoneDirection(audio_microphone_direction_t) = 0;
 
