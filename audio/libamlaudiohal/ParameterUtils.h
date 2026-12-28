@@ -1,5 +1,6 @@
 /*
  * SPDX-FileCopyrightText: 2021 The Android Open Source Project
+ * SPDX-FileCopyrightText: The LineageOS Project
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -20,19 +21,6 @@ namespace android {
 namespace CPP_VERSION {
 namespace utils {
 
-#if MAJOR_VERSION == 2
-template <class T, class Callback>
-Return<void> getParameters(T& object, hidl_vec<ParameterValue> /*context*/,
-                           hidl_vec<hidl_string> keys, Callback callback) {
-    return object->getParameters(keys, callback);
-}
-
-template <class T>
-Return<Result> setParameters(T& object, hidl_vec<ParameterValue> /*context*/,
-                             hidl_vec<ParameterValue> keys) {
-    return object->setParameters(keys);
-}
-#elif MAJOR_VERSION >= 4
 template <class T, class Callback>
 Return<void> getParameters(T& object, hidl_vec<ParameterValue> context, hidl_vec<hidl_string> keys,
                            Callback callback) {
@@ -44,7 +32,6 @@ Return<Result> setParameters(T& object, hidl_vec<ParameterValue> context,
                              hidl_vec<ParameterValue> keys) {
     return object->setParameters(context, keys);
 }
-#endif
 
 }  // namespace utils
 }  // namespace CPP_VERSION

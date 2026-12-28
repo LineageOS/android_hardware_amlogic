@@ -1,15 +1,14 @@
 /*
  * SPDX-FileCopyrightText: 2016 The Android Open Source Project
+ * SPDX-FileCopyrightText: The LineageOS Project
  * SPDX-License-Identifier: Apache-2.0
  */
 
 #define LOG_TAG "StreamHalHidl"
 // #define LOG_NDEBUG 0
 
-#include <android/hidl/manager/1.0/IServiceManager.h>
 #include <hwbinder/IPCThreadState.h>
 #include <media/AudioParameter.h>
-#include <mediautils/SchedulingPolicyService.h>
 #include <utils/Log.h>
 
 // clang-format off
@@ -19,7 +18,6 @@
 #include <util/CoreUtils.h>
 
 #include "DeviceHalHidl.h"
-#include "EffectHalHidl.h"
 #include "ParameterUtils.h"
 #include "StreamHalHidl.h"
 
@@ -32,17 +30,13 @@ using ::android::hardware::audio::CPP_VERSION::implementation::CoreUtils;
 namespace android {
 namespace CPP_VERSION {
 
-using EffectHalHidl = ::android::effect::CPP_VERSION::EffectHalHidl;
 using ReadCommand = ::android::hardware::audio::CPP_VERSION::IStreamIn::ReadCommand;
 
 using namespace ::android::hardware::audio::common::CPP_VERSION;
 using namespace ::android::hardware::audio::CPP_VERSION;
 
 StreamHalHidl::StreamHalHidl(IStream* stream)
-    : ConversionHelperHidl("Stream"),
-      mStream(stream),
-      mHalThreadPriority(HAL_THREAD_PRIORITY_DEFAULT),
-      mCachedBufferSize(0) {
+    : ConversionHelperHidl("Stream"), mStream(stream), mCachedBufferSize(0) {
     // Instrument audio signal power logging.
     // Note: This assumes channel mask, format, and sample rate do not change after creation.
     audio_config_base_t config = AUDIO_CONFIG_BASE_INITIALIZER;
@@ -70,14 +64,6 @@ status_t StreamHalHidl::getBufferSize(size_t* size) {
 status_t StreamHalHidl::getAudioProperties(audio_config_base_t* configBase) {
     *configBase = AUDIO_CONFIG_BASE_INITIALIZER;
     if (!mStream) return NO_INIT;
-#if MAJOR_VERSION <= 6
-    Return<void> ret = mStream->getAudioProperties([&](uint32_t sr, auto m, auto f) {
-        configBase->sample_rate = sr;
-        configBase->channel_mask = static_cast<audio_channel_mask_t>(m);
-        configBase->format = static_cast<audio_format_t>(f);
-    });
-    return processReturn("getAudioProperties", ret);
-#else
     Result retval;
     status_t conversionStatus = BAD_VALUE;
     Return<void> ret = mStream->getAudioProperties([&](Result r, const AudioConfigBase& config) {
@@ -91,7 +77,6 @@ status_t StreamHalHidl::getAudioProperties(audio_config_base_t* configBase) {
     } else {
         return status;
     }
-#endif
 }
 
 status_t StreamHalHidl::setParameters(const String8& kvPairs) {
@@ -121,17 +106,12 @@ status_t StreamHalHidl::getParameters(const String8& keys, String8* values) {
     return processReturn("getParameters", ret, retval);
 }
 
-status_t StreamHalHidl::addEffect(sp<EffectHalInterface> effect) {
-    if (!mStream) return NO_INIT;
-    return processReturn("addEffect",
-                         mStream->addEffect(static_cast<EffectHalHidl*>(effect.get())->effectId()));
+status_t StreamHalHidl::addEffect(sp<EffectHalInterface> effect __unused) {
+    return INVALID_OPERATION;
 }
 
-status_t StreamHalHidl::removeEffect(sp<EffectHalInterface> effect) {
-    if (!mStream) return NO_INIT;
-    return processReturn(
-            "removeEffect",
-            mStream->removeEffect(static_cast<EffectHalHidl*>(effect.get())->effectId()));
+status_t StreamHalHidl::removeEffect(sp<EffectHalInterface> effect __unused) {
+    return INVALID_OPERATION;
 }
 
 status_t StreamHalHidl::standby() {
@@ -169,9 +149,7 @@ status_t StreamHalHidl::createMmapBuffer(int32_t minSizeFrames,
                     const native_handle* handle = hidlInfo.sharedMemory.handle();
                     if (handle->numFds > 0) {
                         info->shared_memory_fd = handle->data[0];
-#if MAJOR_VERSION >= 4
                         info->flags = audio_mmap_buffer_flag(hidlInfo.flags);
-#endif
                         info->buffer_size_frames = hidlInfo.bufferSizeFrames;
                         // Negative buffer size frame was a hack in O and P to
                         // indicate that the buffer is shareable to applications
@@ -203,9 +181,9 @@ status_t StreamHalHidl::getMmapPosition(struct audio_mmap_position* position) {
     return processReturn("getMmapPosition", ret, retval);
 }
 
-status_t StreamHalHidl::setHalThreadPriority(int priority) {
-    mHalThreadPriority = priority;
-    return OK;
+status_t StreamHalHidl::setHalThreadPriority(int /*priority*/) {
+    // SchedulingPolicyService is not reachable from vendor processes.
+    return INVALID_OPERATION;
 }
 
 status_t StreamHalHidl::getCachedBufferSize(size_t* size) {
@@ -214,34 +192,6 @@ status_t StreamHalHidl::getCachedBufferSize(size_t* size) {
         return OK;
     }
     return getBufferSize(size);
-}
-
-status_t StreamHalHidl::getHalPid(pid_t* pid) {
-    using ::android::hidl::base::V1_0::DebugInfo;
-    using ::android::hidl::manager::V1_0::IServiceManager;
-
-    DebugInfo debugInfo;
-    auto ret = mStream->getDebugInfo([&](const auto& info) { debugInfo = info; });
-    if (!ret.isOk()) {
-        return INVALID_OPERATION;
-    }
-    if (debugInfo.pid != (int)IServiceManager::PidConstant::NO_PID) {
-        *pid = debugInfo.pid;
-        return NO_ERROR;
-    }
-    return NAME_NOT_FOUND;
-}
-
-bool StreamHalHidl::requestHalThreadPriority(pid_t threadPid, pid_t threadId) {
-    if (mHalThreadPriority == HAL_THREAD_PRIORITY_DEFAULT) {
-        return true;
-    }
-    int err = requestPriority(threadPid, threadId, mHalThreadPriority, false /*isForApp*/,
-                              true /*asynchronous*/);
-    ALOGE_IF(err, "failed to set priority %d for pid %d tid %d; error %d", mHalThreadPriority,
-             threadPid, threadId, err);
-    // Audio will still work, but latency will be higher and sometimes unacceptable.
-    return err == 0;
 }
 
 namespace {
@@ -304,11 +254,9 @@ StreamOutHalHidl::~StreamOutHalHidl() {
         if (mCallback.load().unsafe_get()) {
             processReturn("clearCallback", mStream->clearCallback());
         }
-#if MAJOR_VERSION >= 6
         if (mEventCallback.load().unsafe_get() != nullptr) {
             processReturn("setEventCallback", mStream->setEventCallback(nullptr));
         }
-#endif
         processReturn("close", mStream->close());
     }
     mCallback = nullptr;
@@ -339,23 +287,11 @@ status_t StreamOutHalHidl::setVolume(float left, float right) {
     return processReturn("setVolume", mStream->setVolume(left, right));
 }
 
-#if MAJOR_VERSION == 2
-status_t StreamOutHalHidl::selectPresentation(int presentationId, int programId) {
-    if (mStream == 0) return NO_INIT;
-    std::vector<ParameterValue> parameters;
-    String8 halParameters;
-    parameters.push_back({AudioParameter::keyPresentationId, std::to_string(presentationId)});
-    parameters.push_back({AudioParameter::keyProgramId, std::to_string(programId)});
-    parametersToHal(hidl_vec<ParameterValue>(parameters), &halParameters);
-    return setParameters(halParameters);
-}
-#elif MAJOR_VERSION >= 4
 status_t StreamOutHalHidl::selectPresentation(int presentationId, int programId) {
     if (mStream == 0) return NO_INIT;
     return processReturn("selectPresentation",
                          mStream->selectPresentation(presentationId, programId));
 }
-#endif
 
 status_t StreamOutHalHidl::write(const void* buffer, size_t bytes, size_t* written) {
     if (mStream == 0) return NO_INIT;
@@ -446,11 +382,10 @@ status_t StreamOutHalHidl::prepareForWriting(size_t bufferSize) {
     std::unique_ptr<DataMQ> tempDataMQ;
     std::unique_ptr<StatusMQ> tempStatusMQ;
     Result retval;
-    pid_t halThreadPid, halThreadTid;
     Return<void> ret = mStream->prepareForWriting(
             1, bufferSize,
             [&](Result r, const CommandMQ::Descriptor& commandMQ, const DataMQ::Descriptor& dataMQ,
-                const StatusMQ::Descriptor& statusMQ, const auto& halThreadInfo) {
+                const StatusMQ::Descriptor& statusMQ, const auto& /*halThreadInfo*/) {
                 retval = r;
                 if (retval == Result::OK) {
                     tempCommandMQ.reset(new CommandMQ(commandMQ));
@@ -459,12 +394,6 @@ status_t StreamOutHalHidl::prepareForWriting(size_t bufferSize) {
                     if (tempDataMQ->isValid() && tempDataMQ->getEventFlagWord()) {
                         EventFlag::createEventFlag(tempDataMQ->getEventFlagWord(), &mEfGroup);
                     }
-#if MAJOR_VERSION <= 6
-                    halThreadPid = halThreadInfo.pid;
-                    halThreadTid = halThreadInfo.tid;
-#else
-                    halThreadTid = halThreadInfo;
-#endif
                 }
             });
     if (!ret.isOk() || retval != Result::OK) {
@@ -483,12 +412,6 @@ status_t StreamOutHalHidl::prepareForWriting(size_t bufferSize) {
         ALOGE_IF(!mEfGroup, "Event flag creation for writing failed");
         return NO_INIT;
     }
-#if MAJOR_VERSION >= 7
-    if (status_t status = getHalPid(&halThreadPid); status != NO_ERROR) {
-        return status;
-    }
-#endif
-    requestHalThreadPriority(halThreadPid, halThreadTid);
 
     mCommandMQ = std::move(tempCommandMQ);
     mDataMQ = std::move(tempDataMQ);
@@ -591,13 +514,6 @@ status_t StreamOutHalHidl::getPresentationPosition(uint64_t* frames, struct time
     }
 }
 
-#if MAJOR_VERSION == 2
-status_t StreamOutHalHidl::updateSourceMetadata(
-        const StreamOutHalInterface::SourceMetadata& /* sourceMetadata */) {
-    // Audio HAL V2.0 does not support propagating source metadata
-    return INVALID_OPERATION;
-}
-#elif MAJOR_VERSION >= 4
 status_t StreamOutHalHidl::updateSourceMetadata(
         const StreamOutHalInterface::SourceMetadata& sourceMetadata) {
     CPP_VERSION::SourceMetadata hidlMetadata;
@@ -608,40 +524,6 @@ status_t StreamOutHalHidl::updateSourceMetadata(
     }
     return processReturn("updateSourceMetadata", mStream->updateSourceMetadata(hidlMetadata));
 }
-#endif
-
-#if MAJOR_VERSION < 6
-status_t StreamOutHalHidl::getDualMonoMode(audio_dual_mono_mode_t* mode __unused) {
-    return INVALID_OPERATION;
-}
-
-status_t StreamOutHalHidl::setDualMonoMode(audio_dual_mono_mode_t mode __unused) {
-    return INVALID_OPERATION;
-}
-
-status_t StreamOutHalHidl::getAudioDescriptionMixLevel(float* leveldB __unused) {
-    return INVALID_OPERATION;
-}
-
-status_t StreamOutHalHidl::setAudioDescriptionMixLevel(float leveldB __unused) {
-    return INVALID_OPERATION;
-}
-
-status_t StreamOutHalHidl::getPlaybackRateParameters(audio_playback_rate_t* playbackRate __unused) {
-    return INVALID_OPERATION;
-}
-
-status_t StreamOutHalHidl::setPlaybackRateParameters(
-        const audio_playback_rate_t& playbackRate __unused) {
-    return INVALID_OPERATION;
-}
-
-status_t StreamOutHalHidl::setEventCallback(
-        const sp<StreamOutHalInterfaceEventCallback>& callback __unused) {
-    // Codec format callback is supported starting from audio HAL V6.0
-    return INVALID_OPERATION;
-}
-#else
 
 status_t StreamOutHalHidl::getDualMonoMode(audio_dual_mono_mode_t* mode) {
     if (mStream == 0) return NO_INIT;
@@ -721,7 +603,7 @@ struct StreamOutEventCallback : public IStreamOutEventCallback {
             const android::hardware::hidl_vec<uint8_t>& audioMetadata) override {
         sp<StreamOutHalHidl> stream = mStream.promote();
         if (stream != nullptr) {
-            std::basic_string<uint8_t> metadataBs(audioMetadata.begin(), audioMetadata.end());
+            std::vector<uint8_t> metadataBs(audioMetadata.begin(), audioMetadata.end());
             stream->onCodecFormatChanged(metadataBs);
         }
         return Void();
@@ -743,7 +625,6 @@ status_t StreamOutHalHidl::setEventCallback(
                     callback.get() == nullptr ? nullptr : new StreamOutEventCallback(this)));
     return status;
 }
-#endif
 
 void StreamOutHalHidl::onWriteReady() {
     sp<StreamOutHalInterfaceCallback> callback = mCallback.load().promote();
@@ -766,7 +647,7 @@ void StreamOutHalHidl::onError() {
     callback->onError();
 }
 
-void StreamOutHalHidl::onCodecFormatChanged(const std::basic_string<uint8_t>& metadataBs) {
+void StreamOutHalHidl::onCodecFormatChanged(const std::vector<uint8_t>& metadataBs) {
     sp<StreamOutHalInterfaceEventCallback> callback = mEventCallback.load().promote();
     if (callback == nullptr) return;
     ALOGV("asyncCodecFormatCallback %s", __func__);
@@ -864,11 +745,10 @@ status_t StreamInHalHidl::prepareForReading(size_t bufferSize) {
     std::unique_ptr<DataMQ> tempDataMQ;
     std::unique_ptr<StatusMQ> tempStatusMQ;
     Result retval;
-    pid_t halThreadPid, halThreadTid;
     Return<void> ret = mStream->prepareForReading(
             1, bufferSize,
             [&](Result r, const CommandMQ::Descriptor& commandMQ, const DataMQ::Descriptor& dataMQ,
-                const StatusMQ::Descriptor& statusMQ, const auto& halThreadInfo) {
+                const StatusMQ::Descriptor& statusMQ, const auto& /*halThreadInfo*/) {
                 retval = r;
                 if (retval == Result::OK) {
                     tempCommandMQ.reset(new CommandMQ(commandMQ));
@@ -877,12 +757,6 @@ status_t StreamInHalHidl::prepareForReading(size_t bufferSize) {
                     if (tempDataMQ->isValid() && tempDataMQ->getEventFlagWord()) {
                         EventFlag::createEventFlag(tempDataMQ->getEventFlagWord(), &mEfGroup);
                     }
-#if MAJOR_VERSION <= 6
-                    halThreadPid = halThreadInfo.pid;
-                    halThreadTid = halThreadInfo.tid;
-#else
-                    halThreadTid = halThreadInfo;
-#endif
                 }
             });
     if (!ret.isOk() || retval != Result::OK) {
@@ -901,12 +775,6 @@ status_t StreamInHalHidl::prepareForReading(size_t bufferSize) {
         ALOGE_IF(!mEfGroup, "Event flag creation for reading failed");
         return NO_INIT;
     }
-#if MAJOR_VERSION >= 7
-    if (status_t status = getHalPid(&halThreadPid); status != NO_ERROR) {
-        return status;
-    }
-#endif
-    requestHalThreadPriority(halThreadPid, halThreadTid);
 
     mCommandMQ = std::move(tempCommandMQ);
     mDataMQ = std::move(tempDataMQ);
@@ -943,36 +811,9 @@ status_t StreamInHalHidl::getCapturePosition(int64_t* frames, int64_t* time) {
     }
 }
 
-#if MAJOR_VERSION == 2
 status_t StreamInHalHidl::getActiveMicrophones(
-        std::vector<media::MicrophoneInfo>* microphones __unused) {
-    if (mStream == 0) return NO_INIT;
+        std::vector<media::MicrophoneInfoFw>* microphones __unused) {
     return INVALID_OPERATION;
-}
-
-status_t StreamInHalHidl::updateSinkMetadata(
-        const StreamInHalInterface::SinkMetadata& /* sinkMetadata */) {
-    // Audio HAL V2.0 does not support propagating sink metadata
-    return INVALID_OPERATION;
-}
-
-#elif MAJOR_VERSION >= 4
-status_t StreamInHalHidl::getActiveMicrophones(
-        std::vector<media::MicrophoneInfo>* microphonesInfo) {
-    if (!mStream) return NO_INIT;
-    Result retval;
-    Return<void> ret =
-            mStream->getActiveMicrophones([&](Result r, hidl_vec<MicrophoneInfo> micArrayHal) {
-                retval = r;
-                for (size_t k = 0; k < micArrayHal.size(); k++) {
-                    audio_microphone_characteristic_t dst;
-                    // convert
-                    (void)CoreUtils::microphoneInfoToHal(micArrayHal[k], &dst);
-                    media::MicrophoneInfo microphone = media::MicrophoneInfo(dst);
-                    microphonesInfo->push_back(microphone);
-                }
-            });
-    return processReturn("getActiveMicrophones", ret, retval);
 }
 
 status_t StreamInHalHidl::updateSinkMetadata(
@@ -985,20 +826,7 @@ status_t StreamInHalHidl::updateSinkMetadata(
     }
     return processReturn("updateSinkMetadata", mStream->updateSinkMetadata(hidlMetadata));
 }
-#endif
 
-#if MAJOR_VERSION < 5
-status_t StreamInHalHidl::setPreferredMicrophoneDirection(
-        audio_microphone_direction_t direction __unused) {
-    if (mStream == 0) return NO_INIT;
-    return INVALID_OPERATION;
-}
-
-status_t StreamInHalHidl::setPreferredMicrophoneFieldDimension(float zoom __unused) {
-    if (mStream == 0) return NO_INIT;
-    return INVALID_OPERATION;
-}
-#else
 status_t StreamInHalHidl::setPreferredMicrophoneDirection(audio_microphone_direction_t direction) {
     if (!mStream) return NO_INIT;
     return processReturn(
@@ -1011,7 +839,6 @@ status_t StreamInHalHidl::setPreferredMicrophoneFieldDimension(float zoom) {
     return processReturn("setPreferredMicrophoneFieldDimension",
                          mStream->setMicrophoneFieldDimension(zoom));
 }
-#endif
 
 }  // namespace CPP_VERSION
 }  // namespace android

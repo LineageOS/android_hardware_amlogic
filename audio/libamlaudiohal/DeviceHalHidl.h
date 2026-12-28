@@ -1,5 +1,6 @@
 /*
  * SPDX-FileCopyrightText: 2016 The Android Open Source Project
+ * SPDX-FileCopyrightText: The LineageOS Project
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -92,8 +93,7 @@ class DeviceHalHidl : public DeviceHalInterface, public ConversionHelperHidl {
     virtual status_t setAudioPortConfig(const struct audio_port_config* config);
 
     // List microphones
-    virtual status_t getMicrophones(std::vector<media::MicrophoneInfo>* microphones);
-
+    virtual status_t getMicrophones(std::vector<media::MicrophoneInfoFw>* microphones);
     status_t addDeviceEffect(audio_port_handle_t device, sp<EffectHalInterface> effect) override;
     status_t removeDeviceEffect(audio_port_handle_t device, sp<EffectHalInterface> effect) override;
 

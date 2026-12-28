@@ -1,5 +1,6 @@
 /*
  * SPDX-FileCopyrightText: 2016 The Android Open Source Project
+ * SPDX-FileCopyrightText: The LineageOS Project
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -7,6 +8,7 @@
 #define ANDROID_HARDWARE_STREAM_HAL_HIDL_H
 
 #include <atomic>
+#include <vector>
 
 // clang-format off
 #include PATH(android/hardware/audio/FILE_VERSION/IStream.h)
@@ -87,17 +89,11 @@ class StreamHalHidl : public virtual StreamHalInterface, public ConversionHelper
 
     status_t getCachedBufferSize(size_t* size);
 
-    status_t getHalPid(pid_t* pid);
-
-    bool requestHalThreadPriority(pid_t threadPid, pid_t threadId);
-
     // mStreamPowerLog is used for audio signal power logging.
     StreamPowerLog mStreamPowerLog;
 
   private:
-    const int HAL_THREAD_PRIORITY_DEFAULT = -1;
     IStream* const mStream;
-    int mHalThreadPriority;
     size_t mCachedBufferSize;
 };
 
@@ -178,7 +174,7 @@ class StreamOutHalHidl : public StreamOutHalInterface, public StreamHalHidl {
     status_t setEventCallback(const sp<StreamOutHalInterfaceEventCallback>& callback) override;
 
     // Methods used by StreamCodecFormatCallback (HIDL).
-    void onCodecFormatChanged(const std::basic_string<uint8_t>& metadataBs);
+    void onCodecFormatChanged(const std::vector<uint8_t>& metadataBs);
 
   private:
     friend class DeviceHalHidl;
@@ -225,8 +221,7 @@ class StreamInHalHidl : public StreamInHalInterface, public StreamHalHidl {
     virtual status_t getCapturePosition(int64_t* frames, int64_t* time);
 
     // Get active microphones
-    virtual status_t getActiveMicrophones(std::vector<media::MicrophoneInfo>* microphones);
-
+    virtual status_t getActiveMicrophones(std::vector<media::MicrophoneInfoFw>* microphones);
     // Set microphone direction (for processing)
     virtual status_t setPreferredMicrophoneDirection(
             audio_microphone_direction_t direction) override;

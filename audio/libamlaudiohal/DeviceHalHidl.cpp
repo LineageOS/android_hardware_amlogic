@@ -1,5 +1,6 @@
 /*
  * SPDX-FileCopyrightText: 2016 The Android Open Source Project
+ * SPDX-FileCopyrightText: The LineageOS Project
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -10,7 +11,6 @@
 
 #include <cutils/native_handle.h>
 #include <hwbinder/IPCThreadState.h>
-#include <media/AudioContainers.h>
 #include <utils/Log.h>
 
 // clang-format off
@@ -21,7 +21,6 @@
 #include <util/CoreUtils.h>
 
 #include "DeviceHalHidl.h"
-#include "EffectHalHidl.h"
 #include "ParameterUtils.h"
 #include "StreamHalHidl.h"
 
@@ -37,8 +36,6 @@ namespace CPP_VERSION {
 using namespace ::android::hardware::audio::common::CPP_VERSION;
 using namespace ::android::hardware::audio::CPP_VERSION;
 
-using EffectHalHidl = ::android::effect::CPP_VERSION::EffectHalHidl;
-
 DeviceHalHidl::DeviceHalHidl(const sp<IDevice>& device)
     : ConversionHelperHidl("Device"),
       mDevice(device),
@@ -46,12 +43,7 @@ DeviceHalHidl::DeviceHalHidl(const sp<IDevice>& device)
 
 DeviceHalHidl::~DeviceHalHidl() {
     if (mDevice != 0) {
-#if MAJOR_VERSION <= 5
-        mDevice.clear();
-        hardware::IPCThreadState::self()->flushCommands();
-#elif MAJOR_VERSION >= 6
-        mDevice->close();
-#endif
+        processReturn("close", mDevice->close());
     }
 }
 
@@ -191,10 +183,7 @@ status_t DeviceHalHidl::openOutputStream(audio_io_handle_t handle, audio_devices
     }
     Result retval = Result::NOT_INITIALIZED;
     Return<void> ret = mDevice->openOutputStream(
-            handle, hidlDevice, hidlConfig, hidlFlags,
-#if MAJOR_VERSION >= 4
-            {} /* metadata */,
-#endif
+            handle, hidlDevice, hidlConfig, hidlFlags, {} /* metadata */,
             [&](Result r, const sp<IStreamOut>& result, const AudioConfig& suggestedConfig) {
                 retval = r;
                 if (retval == Result::OK) {
@@ -223,17 +212,10 @@ status_t DeviceHalHidl::openInputStream(audio_io_handle_t handle, audio_devices_
         return status;
     }
     CoreUtils::AudioInputFlags hidlFlags;
-#if MAJOR_VERSION <= 5
-    // Some flags were specific to framework and must not leak to the HAL.
-    flags = static_cast<audio_input_flags_t>(flags & ~AUDIO_INPUT_FLAG_DIRECT);
-#endif
     if (status_t status = CoreUtils::audioInputFlagsFromHal(flags, &hidlFlags); status != OK) {
         return status;
     }
     Result retval = Result::NOT_INITIALIZED;
-#if MAJOR_VERSION == 2
-    auto sinkMetadata = AudioSource(source);
-#elif MAJOR_VERSION >= 4
     // TODO: correctly propagate the tracks sources and volume
     //       for now, only send the main source at 1dbfs
     AudioSource hidlSource;
@@ -241,15 +223,8 @@ status_t DeviceHalHidl::openInputStream(audio_io_handle_t handle, audio_devices_
         return status;
     }
     SinkMetadata sinkMetadata = {{{.source = std::move(hidlSource), .gain = 1}}};
-#endif
-#if MAJOR_VERSION < 5
-    (void)outputDevice;
-    (void)outputDeviceAddress;
-#else
-#if MAJOR_VERSION >= 7
     (void)HidlUtils::audioChannelMaskFromHal(AUDIO_CHANNEL_NONE, true /*isInput*/,
                                              &sinkMetadata.tracks[0].channelMask);
-#endif
     if (outputDevice != AUDIO_DEVICE_NONE) {
         DeviceAddress hidlOutputDevice;
         if (status_t status = CoreUtils::deviceAddressFromHal(outputDevice, outputDeviceAddress,
@@ -259,7 +234,6 @@ status_t DeviceHalHidl::openInputStream(audio_io_handle_t handle, audio_devices_
         }
         sinkMetadata.tracks[0].destination.device(std::move(hidlOutputDevice));
     }
-#endif
     Return<void> ret = mDevice->openInputStream(
             handle, hidlDevice, hidlConfig, hidlFlags, sinkMetadata,
             [&](Result r, const sp<IStreamIn>& result, const AudioConfig& suggestedConfig) {
@@ -285,15 +259,6 @@ status_t DeviceHalHidl::createAudioPatch(unsigned int num_sources,
     if (mDevice == 0) return NO_INIT;
     if (patch == nullptr) return BAD_VALUE;
 
-#if MAJOR_VERSION < 6
-    if (*patch != AUDIO_PATCH_HANDLE_NONE) {
-        status_t status = releaseAudioPatch(*patch);
-        ALOGW_IF(status != NO_ERROR, "%s error %d releasing patch handle %d", __func__, status,
-                 *patch);
-        *patch = AUDIO_PATCH_HANDLE_NONE;
-    }
-#endif
-
     hidl_vec<AudioPortConfig> hidlSources, hidlSinks;
     HidlUtils::audioPortConfigsFromHal(num_sources, sources, &hidlSources);
     HidlUtils::audioPortConfigsFromHal(num_sinks, sinks, &hidlSinks);
@@ -309,7 +274,6 @@ status_t DeviceHalHidl::createAudioPatch(unsigned int num_sources,
                     }
                 });
     } else {
-#if MAJOR_VERSION >= 6
         ret = mDevice->updateAudioPatch(
                 *patch, hidlSources, hidlSinks, [&](Result r, AudioPatchHandle hidlPatch) {
                     retval = r;
@@ -318,7 +282,6 @@ status_t DeviceHalHidl::createAudioPatch(unsigned int num_sources,
                     }
                 });
         methodName = "updateAudioPatch";
-#endif
     }
     return processReturn(methodName.c_str(), ret, retval);
 }
@@ -348,23 +311,7 @@ status_t DeviceHalHidl::getAudioPort(struct audio_port* port) {
 }
 
 status_t DeviceHalHidl::getAudioPort(struct audio_port_v7* port) {
-#if MAJOR_VERSION >= 7
     return getAudioPortImpl(port);
-#else
-    struct audio_port audioPort = {};
-    status_t result = NO_ERROR;
-    if (!audio_populate_audio_port(port, &audioPort)) {
-        ALOGE("Failed to populate legacy audio port from audio_port_v7");
-        result = BAD_VALUE;
-    }
-    status_t status = getAudioPort(&audioPort);
-    if (status == NO_ERROR) {
-        audio_populate_audio_port_v7(&audioPort, port);
-    } else {
-        result = status;
-    }
-    return result;
-#endif
 }
 
 status_t DeviceHalHidl::setAudioPortConfig(const struct audio_port_config* config) {
@@ -374,60 +321,19 @@ status_t DeviceHalHidl::setAudioPortConfig(const struct audio_port_config* confi
     return processReturn("setAudioPortConfig", mDevice->setAudioPortConfig(hidlConfig));
 }
 
-#if MAJOR_VERSION == 2
-status_t DeviceHalHidl::getMicrophones(
-        std::vector<media::MicrophoneInfo>* microphonesInfo __unused) {
-    if (mDevice == 0) return NO_INIT;
+status_t DeviceHalHidl::getMicrophones(std::vector<media::MicrophoneInfoFw>* microphones __unused) {
     return INVALID_OPERATION;
 }
-#elif MAJOR_VERSION >= 4
-status_t DeviceHalHidl::getMicrophones(std::vector<media::MicrophoneInfo>* microphonesInfo) {
-    if (mDevice == 0) return NO_INIT;
-    Result retval;
-    Return<void> ret = mDevice->getMicrophones([&](Result r, hidl_vec<MicrophoneInfo> micArrayHal) {
-        retval = r;
-        for (size_t k = 0; k < micArrayHal.size(); k++) {
-            audio_microphone_characteristic_t dst;
-            // convert
-            (void)CoreUtils::microphoneInfoToHal(micArrayHal[k], &dst);
-            media::MicrophoneInfo microphone = media::MicrophoneInfo(dst);
-            microphonesInfo->push_back(microphone);
-        }
-    });
-    return processReturn("getMicrophones", ret, retval);
-}
-#endif
 
-#if MAJOR_VERSION >= 6
-status_t DeviceHalHidl::addDeviceEffect(audio_port_handle_t device, sp<EffectHalInterface> effect) {
-    if (mDevice == 0) return NO_INIT;
-    return processReturn(
-            "addDeviceEffect",
-            mDevice->addDeviceEffect(static_cast<AudioPortHandle>(device),
-                                     static_cast<EffectHalHidl*>(effect.get())->effectId()));
-}
-#else
 status_t DeviceHalHidl::addDeviceEffect(audio_port_handle_t device __unused,
                                         sp<EffectHalInterface> effect __unused) {
     return INVALID_OPERATION;
 }
-#endif
 
-#if MAJOR_VERSION >= 6
-status_t DeviceHalHidl::removeDeviceEffect(audio_port_handle_t device,
-                                           sp<EffectHalInterface> effect) {
-    if (mDevice == 0) return NO_INIT;
-    return processReturn(
-            "removeDeviceEffect",
-            mDevice->removeDeviceEffect(static_cast<AudioPortHandle>(device),
-                                        static_cast<EffectHalHidl*>(effect.get())->effectId()));
-}
-#else
 status_t DeviceHalHidl::removeDeviceEffect(audio_port_handle_t device __unused,
                                            sp<EffectHalInterface> effect __unused) {
     return INVALID_OPERATION;
 }
-#endif
 
 status_t DeviceHalHidl::dump(int fd) {
     if (mDevice == 0) return NO_INIT;

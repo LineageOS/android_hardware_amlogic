@@ -1,5 +1,6 @@
 /*
  * SPDX-FileCopyrightText: 2016 The Android Open Source Project
+ * SPDX-FileCopyrightText: The LineageOS Project
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -33,6 +34,8 @@ class DevicesFactoryHalHidl : public DevicesFactoryHalInterface {
     status_t openDevice(const char* name, sp<DeviceHalInterface>* device) override;
 
     status_t getHalPids(std::vector<pid_t>* pids) override;
+
+    status_t registerAtExitHandler(void* cookie, std::function<void()> handler) override;
 
     status_t setCallbackOnce(sp<DevicesFactoryHalCallback> callback) override;
 

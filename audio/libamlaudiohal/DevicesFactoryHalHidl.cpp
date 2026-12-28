@@ -1,5 +1,6 @@
 /*
  * SPDX-FileCopyrightText: 2016 The Android Open Source Project
+ * SPDX-FileCopyrightText: The LineageOS Project
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -14,12 +15,12 @@
 // clang-format off
 #include PATH(android/hardware/audio/FILE_VERSION/IDevice.h)
 // clang-format on
-#include <media/audiohal/hidl/HalDeathHandler.h>
 #include <utils/Log.h>
 
 #include "ConversionHelperHidl.h"
 #include "DeviceHalHidl.h"
 #include "DevicesFactoryHalHidl.h"
+#include "HalDeathHandler.h"
 
 using ::android::hardware::Return;
 using ::android::hardware::Void;
@@ -70,30 +71,10 @@ void DevicesFactoryHalHidl::onFirstRef() {
     }
 }
 
-#if MAJOR_VERSION == 2
-static IDevicesFactory::Device idFromHal(const char* name, status_t* status) {
-    *status = OK;
-    if (strcmp(name, AUDIO_HARDWARE_MODULE_ID_PRIMARY) == 0) {
-        return IDevicesFactory::Device::PRIMARY;
-    } else if (strcmp(name, AUDIO_HARDWARE_MODULE_ID_A2DP) == 0) {
-        return IDevicesFactory::Device::A2DP;
-    } else if (strcmp(name, AUDIO_HARDWARE_MODULE_ID_USB) == 0) {
-        return IDevicesFactory::Device::USB;
-    } else if (strcmp(name, AUDIO_HARDWARE_MODULE_ID_REMOTE_SUBMIX) == 0) {
-        return IDevicesFactory::Device::R_SUBMIX;
-    } else if (strcmp(name, AUDIO_HARDWARE_MODULE_ID_STUB) == 0) {
-        return IDevicesFactory::Device::STUB;
-    }
-    ALOGE("Invalid device name %s", name);
-    *status = BAD_VALUE;
-    return {};
-}
-#elif MAJOR_VERSION >= 4
 static const char* idFromHal(const char* name, status_t* status) {
     *status = OK;
     return name;
 }
-#endif
 
 status_t DevicesFactoryHalHidl::openDevice(const char* name, sp<DeviceHalInterface>* device) {
     auto factories = copyDeviceFactories();
@@ -143,6 +124,15 @@ status_t DevicesFactoryHalHidl::getHalPids(std::vector<pid_t>* pids) {
     }
 
     *pids = {pidsSet.begin(), pidsSet.end()};
+    return NO_ERROR;
+}
+
+status_t DevicesFactoryHalHidl::registerAtExitHandler(void* cookie, std::function<void()> handler) {
+    if (handler == nullptr) {
+        ALOGW("[%s:%d] handler is null", __func__, __LINE__);
+        return INVALID_OPERATION;
+    }
+    HalDeathHandler::getInstance()->registerAtExitHandler(cookie, handler);
     return NO_ERROR;
 }
 
