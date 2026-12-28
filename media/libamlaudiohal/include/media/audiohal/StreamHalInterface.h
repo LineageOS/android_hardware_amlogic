@@ -1,10 +1,10 @@
 /*
  * SPDX-FileCopyrightText: 2016 The Android Open Source Project
+ * SPDX-FileCopyrightText: The LineageOS Project
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#ifndef ANDROID_HARDWARE_STREAM_HAL_INTERFACE_H
-#define ANDROID_HARDWARE_STREAM_HAL_INTERFACE_H
+#pragma once
 
 #include <vector>
 
@@ -223,5 +223,3 @@ class StreamInHalInterface : public virtual StreamHalInterface {
 };
 
 }  // namespace android
-
-#endif  // ANDROID_HARDWARE_STREAM_HAL_INTERFACE_H

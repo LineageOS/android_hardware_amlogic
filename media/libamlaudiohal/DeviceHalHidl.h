@@ -1,10 +1,10 @@
 /*
  * SPDX-FileCopyrightText: 2016 The Android Open Source Project
+ * SPDX-FileCopyrightText: The LineageOS Project
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#ifndef ANDROID_HARDWARE_DEVICE_HAL_HIDL_H
-#define ANDROID_HARDWARE_DEVICE_HAL_HIDL_H
+#pragma once
 
 // clang-format off
 #include PATH(android/hardware/audio/FILE_VERSION/IDevice.h)
@@ -116,5 +116,3 @@ class DeviceHalHidl : public DeviceHalInterface, public ConversionHelperHidl {
 
 }  // namespace CPP_VERSION
 }  // namespace android
-
-#endif  // ANDROID_HARDWARE_DEVICE_HAL_HIDL_H
