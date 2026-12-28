@@ -6,9 +6,7 @@
 
 #pragma once
 
-// clang-format off
-#include PATH(android/hardware/audio/FILE_VERSION/types.h)
-// clang-format on
+#include <android/hardware/audio/7.0/types.h>
 #include <hidl/HidlSupport.h>
 #include <system/audio.h>
 #include <utils/String8.h>

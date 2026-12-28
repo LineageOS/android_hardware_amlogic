@@ -6,10 +6,8 @@
 
 #pragma once
 
-// clang-format off
-#include PATH(android/hardware/audio/FILE_VERSION/IDevice.h)
-#include PATH(android/hardware/audio/FILE_VERSION/IPrimaryDevice.h)
-// clang-format on
+#include <android/hardware/audio/7.0/IDevice.h>
+#include <android/hardware/audio/7.0/IPrimaryDevice.h>
 #include <media/audiohal/DeviceHalInterface.h>
 
 #include "ConversionHelperHidl.h"
@@ -92,8 +90,7 @@ class DeviceHalHidl : public DeviceHalInterface, public ConversionHelperHidl {
     virtual status_t setAudioPortConfig(const struct audio_port_config* config);
 
     // List microphones
-    virtual status_t getMicrophones(std::vector<media::MicrophoneInfo>* microphones);
-
+    virtual status_t getMicrophones(std::vector<media::MicrophoneInfoFw>* microphones);
     status_t addDeviceEffect(audio_port_handle_t device, sp<EffectHalInterface> effect) override;
     status_t removeDeviceEffect(audio_port_handle_t device, sp<EffectHalInterface> effect) override;
 
