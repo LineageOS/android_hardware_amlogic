@@ -1,5 +1,6 @@
 /*
  * SPDX-FileCopyrightText: 2016 The Android Open Source Project
+ * SPDX-FileCopyrightText: The LineageOS Project
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -7,10 +8,13 @@
 
 #define LOG_TAG "android.hardware.bluetooth@1.0-impl"
 #include <cutils/properties.h>
+#include <hardware_legacy/power.h>
 #include <utils/Log.h>
 
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <signal.h>
+#include <unistd.h>
 
 #include "bluetooth_address.h"
 #include "h4_protocol.h"
@@ -24,6 +28,25 @@ static const char* VENDOR_LIBRARY_NAME = "libbt-vendor.so";
 static const char* VENDOR_LIBRARY_SYMBOL_NAME = "BLUETOOTH_VENDOR_LIB_INTERFACE";
 
 static const int INVALID_FD = -1;
+
+// Held from initialization until the firmware is configured.
+static const char* WAKE_LOCK_NAME = "amlogic_bt_hal_wake";
+
+static const uint8_t HCI_HARDWARE_ERROR_EVENT = 0x10;
+static const uint8_t HCI_LE_META_EVENT = 0x3e;
+static const uint8_t HCI_LE_ADVERTISING_REPORT_SUBEVENT = 0x02;
+static const uint8_t HCI_LE_EXTENDED_ADVERTISING_REPORT_SUBEVENT = 0x0d;
+
+// Advertising report event types of ADV_DIRECT_IND.
+static const uint8_t HCI_LE_ADV_DIRECT_IND = 0x01;
+static const uint8_t HCI_LE_EXTENDED_LEGACY_ADV_DIRECT_IND = 0x15;
+
+// Hardware error reported by the Realtek libbt-vendor when the controller stops
+// answering its heartbeat.
+static const uint8_t REALTEK_HEARTBEAT_ERROR_CODE = 0xfc;
+
+// Time for the pending logs to be written before restarting the service.
+static const useconds_t RESTART_DELAY_US = 100000;
 
 namespace {
 
@@ -70,6 +93,27 @@ bool internal_command_event_match(const hidl_vec<uint8_t>& packet) {
     ALOGV("%s internal_command.opcode = %04X opcode = %04x", __func__, internal_command.opcode,
           opcode);
     return opcode == internal_command.opcode;
+}
+
+bool is_realtek_heartbeat_error(const hidl_vec<uint8_t>& packet) {
+    return packet.size() >= 3 && packet[0] == HCI_HARDWARE_ERROR_EVENT &&
+           packet[2] == REALTEK_HEARTBEAT_ERROR_CODE;
+}
+
+bool is_directed_advertising_report(const hidl_vec<uint8_t>& packet) {
+    // Event code, length, subevent code, number of reports, event type of the first report.
+    if (packet.size() < 5 || packet[0] != HCI_LE_META_EVENT) {
+        return false;
+    }
+
+    switch (packet[2]) {
+        case HCI_LE_ADVERTISING_REPORT_SUBEVENT:
+            return packet[4] == HCI_LE_ADV_DIRECT_IND;
+        case HCI_LE_EXTENDED_ADVERTISING_REPORT_SUBEVENT:
+            return packet[4] == HCI_LE_EXTENDED_LEGACY_ADV_DIRECT_IND;
+        default:
+            return false;
+    }
 }
 
 uint8_t transmit_cb(uint16_t opcode, void* buffer, tINT_CMD_CBACK callback) {
@@ -155,8 +199,18 @@ bool VendorInterface::Initialize(InitializeCompleteCallback initialize_complete_
         ALOGE("%s: No previous Shutdown()?", __func__);
         return false;
     }
+
+    // Don't let the device suspend while the firmware is being loaded.
+    if (acquire_wake_lock(PARTIAL_WAKE_LOCK, WAKE_LOCK_NAME) < 0) {
+        ALOGE("%s: Unable to acquire wake lock", __func__);
+    }
+
     g_vendor_interface = new VendorInterface();
-    return g_vendor_interface->Open(initialize_complete_cb, event_cb, acl_cb, sco_cb, iso_cb);
+    if (!g_vendor_interface->Open(initialize_complete_cb, event_cb, acl_cb, sco_cb, iso_cb)) {
+        release_wake_lock(WAKE_LOCK_NAME);
+        return false;
+    }
+    return true;
 }
 
 void VendorInterface::Shutdown() {
@@ -164,6 +218,9 @@ void VendorInterface::Shutdown() {
     g_vendor_interface->Close();
     delete g_vendor_interface;
     g_vendor_interface = nullptr;
+
+    // Still held if the firmware was never configured.
+    release_wake_lock(WAKE_LOCK_NAME);
 }
 
 VendorInterface* VendorInterface::get() {
@@ -333,6 +390,8 @@ void VendorInterface::OnFirmwareConfigured(uint8_t result) {
     ALOGD("%s Calling StartLowPowerWatchdog()", __func__);
     fd_watcher_.ConfigureTimeout(std::chrono::milliseconds(lpm_timeout_ms),
                                  [this]() { OnTimeout(); });
+
+    release_wake_lock(WAKE_LOCK_NAME);
 }
 
 void VendorInterface::OnTimeout() {
@@ -356,6 +415,13 @@ void VendorInterface::HandleIncomingEvent(const hidl_vec<uint8_t>& hci_packet) {
         tINT_CMD_CBACK saved_cb = internal_command.cb;
         internal_command.cb = nullptr;
         saved_cb(bt_hdr);
+    } else if (is_realtek_heartbeat_error(hci_packet)) {
+        // Have init restart the service, so that libbt-vendor starts from scratch.
+        ALOGE("%s: Realtek controller stopped responding, restarting", __func__);
+        usleep(RESTART_DELAY_US);
+        kill(getpid(), SIGKILL);
+    } else if (is_directed_advertising_report(hci_packet)) {
+        ALOGV("%s: Dropping directed advertising report", __func__);
     } else {
         event_cb_(hci_packet);
     }

@@ -1,5 +1,6 @@
 /*
  * SPDX-FileCopyrightText: 2016 The Android Open Source Project
+ * SPDX-FileCopyrightText: The LineageOS Project
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -22,6 +23,14 @@ static const uint8_t HCI_DATA_TYPE_COMMAND = 1;
 static const uint8_t HCI_DATA_TYPE_ACL = 2;
 static const uint8_t HCI_DATA_TYPE_SCO = 3;
 static const uint8_t HCI_DATA_TYPE_ISO = 5;
+
+static const uint16_t HCI_LE_CREATE_CONNECTION = 0x200d;
+
+// Offset of Own_Address_Type in HCI_LE_Create_Connection, including the preamble.
+static const size_t HCI_LE_CREATE_CONNECTION_OWN_ADDRESS_TYPE_OFFSET = 15;
+
+static const uint8_t OWN_ADDRESS_TYPE_PUBLIC = 0;
+static const uint8_t OWN_ADDRESS_TYPE_RESOLVABLE_OR_PUBLIC = 2;
 
 class BluetoothDeathRecipient : public hidl_death_recipient {
   public:
@@ -144,6 +153,17 @@ Return<void> BluetoothHci::close() {
 }
 
 Return<void> BluetoothHci::sendHciCommand(const hidl_vec<uint8_t>& command) {
+    if (command.size() > HCI_LE_CREATE_CONNECTION_OWN_ADDRESS_TYPE_OFFSET &&
+        (command[0] | (command[1] << 8)) == HCI_LE_CREATE_CONNECTION &&
+        command[HCI_LE_CREATE_CONNECTION_OWN_ADDRESS_TYPE_OFFSET] ==
+                OWN_ADDRESS_TYPE_RESOLVABLE_OR_PUBLIC) {
+        // Always connect with the public address.
+        hidl_vec<uint8_t> public_command(command);
+        public_command[HCI_LE_CREATE_CONNECTION_OWN_ADDRESS_TYPE_OFFSET] = OWN_ADDRESS_TYPE_PUBLIC;
+        sendDataToController(HCI_DATA_TYPE_COMMAND, public_command);
+        return Void();
+    }
+
     sendDataToController(HCI_DATA_TYPE_COMMAND, command);
     return Void();
 }

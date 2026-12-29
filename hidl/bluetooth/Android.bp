@@ -1,14 +1,15 @@
 //
 // SPDX-FileCopyrightText: 2019 The Android Open Source Project
+// SPDX-FileCopyrightText: The LineageOS Project
 // SPDX-License-Identifier: Apache-2.0
 //
 
 cc_binary {
-    name: "android.hardware.bluetooth@1.1-service",
+    name: "android.hardware.bluetooth@1.1-service.amlogic",
     defaults: ["hidl_defaults"],
     relative_install_path: "hw",
     vendor: true,
-    init_rc: ["android.hardware.bluetooth@1.1-service.rc"],
+    init_rc: ["android.hardware.bluetooth@1.1-service.amlogic.rc"],
     srcs: [
         "bluetooth_address.cc",
         "bluetooth_hci.cc",
@@ -22,6 +23,7 @@ cc_binary {
         "libcutils",
         "libdl",
         "libhardware",
+        "libhardware_legacy",
         "libhidlbase",
         "liblog",
         "libutils",
