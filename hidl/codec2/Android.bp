@@ -10,6 +10,7 @@ cc_binary {
     init_rc: ["android.hardware.media.c2@1.2-service.rc"],
     vintf_fragments: ["android.hardware.media.c2@1.2-service.xml"],
     vendor: true,
+    overrides: ["android.hardware.media.omx@1.0-service"],
     defaults: ["libcodec2-hidl-defaults"],
     srcs: ["vendor.cpp"],
     shared_libs: [
